@@ -49,8 +49,43 @@
   const state = {
     time: 0,
     lastTimestamp: 0,
-    motes: []
+    motes: [],
+    keys: new Set(),
+    player: {
+      x: 640,
+      y: 360 + 185,
+      vx: 0,
+      vy: 0,
+      radius: 15,
+      speed: 250,
+      accel: 1800,
+      friction: 10.5,
+      facing: -Math.PI / 2,
+      walkPhase: 0
+    }
   };
+
+  function setupInput() {
+    const moveKeys = new Set([
+      "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+      "KeyW", "KeyA", "KeyS", "KeyD"
+    ]);
+
+    window.addEventListener("keydown", (e) => {
+      if (moveKeys.has(e.code)) {
+        e.preventDefault();
+        state.keys.add(e.code);
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      state.keys.delete(e.code);
+    });
+
+    window.addEventListener("blur", () => {
+      state.keys.clear();
+    });
+  }
 
   function initMotes() {
     state.motes = Array.from({ length: CONFIG.moteCount }, () => ({
@@ -575,8 +610,191 @@
     ctx.restore();
   }
 
+  function updatePlayer(dt) {
+    const p = state.player;
+    const cx = CONFIG.logicalWidth * 0.5;
+    const cy = CONFIG.logicalHeight * 0.5;
+
+    let ix = 0;
+    let iy = 0;
+    if (state.keys.has("KeyA") || state.keys.has("ArrowLeft")) ix -= 1;
+    if (state.keys.has("KeyD") || state.keys.has("ArrowRight")) ix += 1;
+    if (state.keys.has("KeyW") || state.keys.has("ArrowUp")) iy -= 1;
+    if (state.keys.has("KeyS") || state.keys.has("ArrowDown")) iy += 1;
+
+    // Normalize diagonal input
+    if (ix !== 0 || iy !== 0) {
+      const len = Math.hypot(ix, iy);
+      ix /= len;
+      iy /= len;
+
+      p.vx += ix * p.accel * dt;
+      p.vy += iy * p.accel * dt;
+
+      const curSpeed = Math.hypot(p.vx, p.vy);
+      if (curSpeed > p.speed) {
+        p.vx = (p.vx / curSpeed) * p.speed;
+        p.vy = (p.vy / curSpeed) * p.speed;
+      }
+
+      // Smoothly turn facing direction toward movement
+      const targetAngle = Math.atan2(iy, ix);
+      let diff = targetAngle - p.facing;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      p.facing += diff * Math.min(1, dt * 14);
+    } else {
+      const damp = Math.exp(-p.friction * dt);
+      p.vx *= damp;
+      p.vy *= damp;
+      if (Math.hypot(p.vx, p.vy) < 2) {
+        p.vx = 0;
+        p.vy = 0;
+      }
+    }
+
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+
+    // Circular collision boundaries: keep inside rose window & outside central heliostat
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    const dist = Math.hypot(dx, dy) || 0.0001;
+    const nx = dx / dist;
+    const ny = dy / dist;
+
+    const minR = CONFIG.radii.heliostatBezel + p.radius + 4;
+    const maxR = CONFIG.radii.windowInnerRim - p.radius - 2;
+
+    if (dist < minR) {
+      p.x = cx + nx * minR;
+      p.y = cy + ny * minR;
+      const radialVel = p.vx * nx + p.vy * ny;
+      if (radialVel < 0) {
+        p.vx -= radialVel * nx;
+        p.vy -= radialVel * ny;
+      }
+    } else if (dist > maxR) {
+      p.x = cx + nx * maxR;
+      p.y = cy + ny * maxR;
+      const radialVel = p.vx * nx + p.vy * ny;
+      if (radialVel > 0) {
+        p.vx -= radialVel * nx;
+        p.vy -= radialVel * ny;
+      }
+    }
+
+    const speedMag = Math.hypot(p.vx, p.vy);
+    if (speedMag > 8) {
+      p.walkPhase += dt * (7 + (speedMag / p.speed) * 6);
+    } else {
+      p.walkPhase = 0;
+    }
+  }
+
+  function drawPlayer(time) {
+    const p = state.player;
+    const speedMag = Math.hypot(p.vx, p.vy);
+    const moving = speedMag > 8;
+    const bob = moving ? Math.sin(p.walkPhase) * 2.1 : Math.sin(time * 2.8) * 0.9;
+    const sway = moving ? Math.cos(p.walkPhase) * 1.8 : 0;
+
+    ctx.save();
+    ctx.translate(p.x, p.y);
+
+    // Subtle ground contact shadow
+    ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+    ctx.beginPath();
+    ctx.ellipse(0, 8, p.radius * 0.95, p.radius * 0.55, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle lantern aura around the explorer for readability
+    const aura = ctx.createRadialGradient(0, 0, 6, 0, 0, 42);
+    aura.addColorStop(0, "rgba(130, 210, 255, 0.24)");
+    aura.addColorStop(0.55, "rgba(227, 192, 114, 0.08)");
+    aura.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, 0, 42, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rotate sprite to face movement direction
+    ctx.save();
+    ctx.translate(0, bob);
+    ctx.rotate(p.facing);
+
+    // Trailing explorer cloak
+    ctx.fillStyle = "#264e6b";
+    ctx.strokeStyle = "#0b0f1c";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(2, -10);
+    ctx.quadraticCurveTo(-16, -9 + sway, -20, sway * 1.2);
+    ctx.quadraticCurveTo(-16, 9 + sway, 2, 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Explorer satchel/pack
+    ctx.fillStyle = "#5c3f24";
+    ctx.fillRect(-13, -7, 8, 14);
+    ctx.strokeStyle = "#16100a";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(-13, -7, 8, 14);
+
+    // Torso & brass shoulder trim
+    ctx.fillStyle = "#36739c";
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 10, 11.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#0b0f1c";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Brass shoulder pauldrons
+    ctx.fillStyle = CONFIG.palette.brassMid;
+    ctx.beginPath();
+    ctx.arc(1, -9, 3.6, 0, Math.PI * 2);
+    ctx.arc(1, 9, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Small glowing lantern held forward-right
+    ctx.fillStyle = "#e8f6ff";
+    ctx.beginPath();
+    ctx.arc(11, 7, 3.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = CONFIG.palette.brassLight;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Explorer hood / helmet
+    ctx.fillStyle = "#e6eef8";
+    ctx.beginPath();
+    ctx.arc(2, 0, 7.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#182436";
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Brass visor band & glowing cyan eye slit
+    ctx.fillStyle = "#16304c";
+    ctx.beginPath();
+    ctx.arc(4.8, 0, 4.2, -Math.PI * 0.45, Math.PI * 0.45);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#8ee2ff";
+    ctx.beginPath();
+    ctx.arc(6.6, 0, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+    ctx.restore();
+  }
+
   function update(dt) {
     state.time += dt;
+    updatePlayer(dt);
     for (const mote of state.motes) {
       mote.y += mote.speedY * dt;
       if (mote.y < -12) {
@@ -602,6 +820,9 @@
     // Central heliostat mechanism
     drawHeliostat(cx, cy, state.time);
 
+    // Playable explorer character
+    drawPlayer(state.time);
+
     // Ambient floating dust motes
     for (const mote of state.motes) {
       const mx = mote.x + Math.sin(state.time * mote.driftFreq + mote.phase) * mote.driftAmp;
@@ -619,6 +840,12 @@
     ctx.fillStyle = "rgba(227, 192, 114, 0.72)";
     ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
     ctx.fillText("G1462  ·  KALEIDO HELIOSTAT", 26, 22);
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.fillStyle = "rgba(182, 198, 228, 0.52)";
+    ctx.font = "500 12px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("WASD / Arrow Keys to Move", cx, h - 18);
     ctx.restore();
   }
 
@@ -634,6 +861,7 @@
 
   function init() {
     initMotes();
+    setupInput();
     buildBackground();
     resizeCanvas();
     window.addEventListener("resize", resizeCanvas);

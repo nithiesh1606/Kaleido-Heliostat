@@ -45,6 +45,18 @@
 
   const bgCanvas = document.createElement("canvas");
   const bgCtx = bgCanvas.getContext("2d");
+  const PLAYER_CONTACT_OFFSETS = [
+    [0, 0],
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+    [Math.SQRT1_2, Math.SQRT1_2],
+    [Math.SQRT1_2, -Math.SQRT1_2],
+    [-Math.SQRT1_2, Math.SQRT1_2],
+    [-Math.SQRT1_2, -Math.SQRT1_2]
+  ];
+  const RAY_EPSILON = 0.01;
 
   let audioContext = null;
   let audioMaster = null;
@@ -138,6 +150,7 @@
     beamSegments: [],
     beamHits: [],
     beamParticles: [],
+    particleEmissionTimer: 0,
     lanePaths: [[], []],
     symmetryAxes: [
       { angle: -Math.PI / 2, misalign: 0, label: "ALIGNED", color: "rgba(227, 192, 114, 0.34)" },
@@ -167,12 +180,18 @@
 
   function getCanvasCoords(e) {
     const rect = canvas.getBoundingClientRect();
-    const scaleX = CONFIG.logicalWidth / rect.width;
-    const scaleY = CONFIG.logicalHeight / rect.height;
+    const contentWidth = Math.max(1, canvas.clientWidth);
+    const contentHeight = Math.max(1, canvas.clientHeight);
+    const scaleX = CONFIG.logicalWidth / contentWidth;
+    const scaleY = CONFIG.logicalHeight / contentHeight;
     return {
-      x: (e.clientX - rect.left) * scaleX,
-      y: (e.clientY - rect.top) * scaleY
+      x: (e.clientX - rect.left - canvas.clientLeft) * scaleX,
+      y: (e.clientY - rect.top - canvas.clientTop) * scaleY
     };
+  }
+
+  function interpolationFactor(dt, speed) {
+    return 1 - Math.exp(-speed * dt);
   }
 
   function unlockAudio() {
@@ -283,7 +302,7 @@
       state.pointer.hoveredNode = -1;
       state.pointer.hoveredShard = -1;
       state.pointer.hoveredCenter = false;
-      canvas.style.cursor = "default";
+      canvas.style.cursor = state.pointer.draggingShard === -1 ? "default" : "grabbing";
       return;
     }
 
@@ -433,6 +452,7 @@
       "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
       "KeyW", "KeyA", "KeyS", "KeyD"
     ]);
+    const oneShotKeys = new Set(["KeyL", "KeyR", "Digit1", "Digit2", "Enter", "KeyN", "Escape"]);
 
     function openLevelSelection(level = state.level.number) {
       state.levelSelectOpen = true;
@@ -470,10 +490,11 @@
       state.beamSegments = [];
       state.beamHits = [];
       state.beamParticles = [];
+      state.particleEmissionTimer = 0;
       state.lanePaths = [[], []];
       state.ripples = [];
       state.player.x = 640;
-      state.player.y = 360 + 185;
+      state.player.y = 360 + (num === 2 ? 198 : 185);
       state.player.vx = 0;
       state.player.vy = 0;
       state.heliostat.angle = -Math.PI / 2;
@@ -540,6 +561,7 @@
     }
 
     window.addEventListener("keydown", (e) => {
+      if (e.repeat && oneShotKeys.has(e.code)) return;
       unlockAudio();
       if (state.levelSelectOpen) {
         if (e.code === "Escape" || e.code === "KeyL") {
@@ -596,11 +618,15 @@
       e.preventDefault();
     });
 
-    canvas.addEventListener("mousemove", (e) => {
+    window.addEventListener("mousemove", (e) => {
       const pos = getCanvasCoords(e);
       state.pointer.x = pos.x;
       state.pointer.y = pos.y;
-      state.pointer.inside = true;
+      const rect = canvas.getBoundingClientRect();
+      const left = rect.left + canvas.clientLeft;
+      const top = rect.top + canvas.clientTop;
+      state.pointer.inside = e.clientX >= left && e.clientX <= left + canvas.clientWidth &&
+        e.clientY >= top && e.clientY <= top + canvas.clientHeight;
 
       if (state.pointer.draggingShard !== -1) {
         const s = state.shards[state.pointer.draggingShard];
@@ -635,7 +661,6 @@
 
     canvas.addEventListener("mouseleave", () => {
       state.pointer.inside = false;
-      state.pointer.draggingShard = -1;
       updateHoverState();
     });
 
@@ -693,6 +718,11 @@
 
     canvas.addEventListener("wheel", (e) => {
       unlockAudio();
+      const pos = getCanvasCoords(e);
+      state.pointer.x = pos.x;
+      state.pointer.y = pos.y;
+      state.pointer.inside = true;
+      updateHoverState();
       if (state.pointer.hoveredShard !== -1) {
         e.preventDefault();
         const s = state.shards[state.pointer.hoveredShard];
@@ -734,11 +764,17 @@
     }
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.style.width = `${Math.floor(cssW)}px`;
-    canvas.style.height = `${Math.floor(cssH)}px`;
-    canvas.width = Math.floor(CONFIG.logicalWidth * dpr);
-    canvas.height = Math.floor(CONFIG.logicalHeight * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const cssWidth = `${Math.floor(cssW)}px`;
+    const cssHeight = `${Math.floor(cssH)}px`;
+    const pixelWidth = Math.floor(CONFIG.logicalWidth * dpr);
+    const pixelHeight = Math.floor(CONFIG.logicalHeight * dpr);
+    if (canvas.style.width !== cssWidth) canvas.style.width = cssWidth;
+    if (canvas.style.height !== cssHeight) canvas.style.height = cssHeight;
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
   }
 
   function fillGlassFacet(target, path, colorPair, cx, cy, r, highlightAlpha = 0.18) {
@@ -1367,19 +1403,28 @@
     const dx = x - cx;
     const dy = y - cy;
     const r = Math.hypot(dx, dy);
-    if (r < 112 || r > 174) return null;
+    if (state.tiles.length === 0 || r < state.tiles[0].rInner || r > state.tiles[0].rOuter) return null;
 
-    let angle = Math.atan2(dy, dx) + Math.PI / 2;
-    while (angle < 0) angle += Math.PI * 2;
-    angle = angle % (Math.PI * 2);
-    const idx = Math.floor((angle / (Math.PI * 2)) * state.tiles.length) % state.tiles.length;
+    const turn = Math.PI * 2;
+    let angle = (Math.atan2(dy, dx) + Math.PI / 2) % turn;
+    if (angle < 0) angle += turn;
+    const idx = Math.floor((angle / turn) * state.tiles.length) % state.tiles.length;
     return state.tiles[idx];
+  }
+
+  function getPlayerTileContacts(x, y, radius) {
+    const contacts = [];
+    for (const [offsetX, offsetY] of PLAYER_CONTACT_OFFSETS) {
+      const tile = getTileAt(x + offsetX * radius, y + offsetY * radius);
+      if (tile && !contacts.includes(tile)) contacts.push(tile);
+    }
+    return contacts;
   }
 
   function updateTiles(dt) {
     for (const tile of state.tiles) {
       if (tile.state === "crumbling") {
-        tile.crumbleTimer += dt;
+        tile.crumbleTimer = Math.min(tile.crumbleDuration, tile.crumbleTimer + dt);
         if (tile.crumbleTimer >= tile.crumbleDuration) {
           tile.state = "destroyed";
           tile.crumbleTimer = tile.crumbleDuration;
@@ -1388,7 +1433,7 @@
           spawnBeamParticles(tx, ty, "fracture", 12);
           state.screenShake = Math.max(state.screenShake, 2.5);
           playGameSound("collapse");
-          if (getTileAt(state.player.x, state.player.y) === tile) {
+          if (getPlayerTileContacts(state.player.x, state.player.y, state.player.radius).includes(tile)) {
             triggerDefeat(tx, ty);
           }
         }
@@ -1402,7 +1447,7 @@
 
     ctx.save();
     for (const tile of state.tiles) {
-      const progress = tile.crumbleTimer / tile.crumbleDuration;
+      const progress = Math.min(1, tile.crumbleTimer / tile.crumbleDuration);
       const shake = tile.state === "crumbling"
         ? (Math.sin(state.time * 42 + tile.index) * 1.6 * progress)
         : 0;
@@ -1488,7 +1533,7 @@
       let diff = targetAngle - p.facing;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      p.facing += diff * Math.min(1, dt * 14);
+      p.facing += diff * interpolationFactor(dt, 14);
     } else {
       const damp = Math.exp(-p.friction * dt);
       p.vx *= damp;
@@ -1537,16 +1582,18 @@
       p.walkPhase = 0;
     }
 
-    // Player-to-tile collision & crumbling tile activation
-    const tile = getTileAt(p.x, p.y);
-    if (tile) {
-      if (tile.state === "destroyed") {
-        // Prevent walking onto destroyed tiles
-        p.x = prevX;
-        p.y = prevY;
-        p.vx *= 0.25;
-        p.vy *= 0.25;
-      } else if (tile.state === "intact" && !state.level.safeFloor) {
+    // The explorer's circular footprint should contact every tile it overlaps.
+    const touchedTiles = getPlayerTileContacts(p.x, p.y, p.radius);
+    if (touchedTiles.some((tile) => tile.state === "destroyed")) {
+      p.x = prevX;
+      p.y = prevY;
+      p.vx *= 0.25;
+      p.vy *= 0.25;
+      return;
+    }
+
+    for (const tile of touchedTiles) {
+      if (tile.state === "intact" && !state.level.safeFloor) {
         tile.state = "crumbling";
         tile.crumbleTimer = 0;
         const { x: tx, y: ty } = getTileCenter(tile);
@@ -1722,12 +1769,12 @@
     const sx = x2 - x1;
     const sy = y2 - y1;
     const denom = dx * sy - dy * sx;
-    if (Math.abs(denom) < 1e-6) return null;
+    if (Math.abs(denom) < 1e-8) return null;
     const qpx = x1 - ox;
     const qpy = y1 - oy;
     const t = (qpx * sy - qpy * sx) / denom;
     const u = (qpx * dy - qpy * dx) / denom;
-    if (t > 1.5 && u >= 0 && u <= 1) {
+    if (t > RAY_EPSILON && u >= -RAY_EPSILON && u <= 1 + RAY_EPSILON) {
       return { t, x: ox + dx * t, y: oy + dy * t };
     }
     return null;
@@ -1736,15 +1783,17 @@
   function rayCircleIntersect(ox, oy, dx, dy, cx, cy, r) {
     const fx = ox - cx;
     const fy = oy - cy;
-    const b = 2 * (fx * dx + fy * dy);
+    const a = dx * dx + dy * dy;
+    if (a < 1e-12) return null;
+    const halfB = fx * dx + fy * dy;
     const c = fx * fx + fy * fy - r * r;
-    const disc = b * b - 4 * c;
-    if (disc < 0) return null;
-    const sqrtDisc = Math.sqrt(disc);
-    const t1 = (-b - sqrtDisc) * 0.5;
-    const t2 = (-b + sqrtDisc) * 0.5;
-    if (t1 > 1.5) return { t: t1, x: ox + dx * t1, y: oy + dy * t1 };
-    if (t2 > 1.5) return { t: t2, x: ox + dx * t2, y: oy + dy * t2 };
+    const disc = halfB * halfB - a * c;
+    if (disc < -1e-9) return null;
+    const sqrtDisc = Math.sqrt(Math.max(0, disc));
+    const t1 = (-halfB - sqrtDisc) / a;
+    const t2 = (-halfB + sqrtDisc) / a;
+    if (t1 > RAY_EPSILON) return { t: t1, x: ox + dx * t1, y: oy + dy * t1 };
+    if (t2 > RAY_EPSILON) return { t: t2, x: ox + dx * t2, y: oy + dy * t2 };
     return null;
   }
 
@@ -1810,6 +1859,19 @@
     const cx = CONFIG.logicalWidth * 0.5;
     const cy = CONFIG.logicalHeight * 0.5;
     const maxBounces = 10;
+    const shardSegments = state.shards.map((shard) => {
+      const ux = Math.cos(shard.angle);
+      const uy = Math.sin(shard.angle);
+      return {
+        x1: shard.x - ux * shard.halfLen,
+        y1: shard.y - uy * shard.halfLen,
+        x2: shard.x + ux * shard.halfLen,
+        y2: shard.y + uy * shard.halfLen,
+        nx: -uy,
+        ny: ux
+      };
+    });
+    const collectorPositions = state.collectors.map((collector) => getCollectorPos(collector));
 
     state.beamSegments = [];
     state.beamHits = [];
@@ -1847,23 +1909,19 @@
         }
 
         // Intersect reflective shards
-        for (let i = 0; i < state.shards.length; i++) {
+        for (let i = 0; i < shardSegments.length; i++) {
           if (i === lastShard) continue;
-          const s = state.shards[i];
-          const ux = Math.cos(s.angle);
-          const uy = Math.sin(s.angle);
+          const segment = shardSegments[i];
           const hit = raySegmentIntersect(
-            ox, oy, dx, dy,
-            s.x - ux * s.halfLen, s.y - uy * s.halfLen,
-            s.x + ux * s.halfLen, s.y + uy * s.halfLen
+            ox, oy, dx, dy, segment.x1, segment.y1, segment.x2, segment.y2
           );
           if (hit && hit.t < bestT) {
             bestT = hit.t;
             hitPoint = hit;
             hitType = "shard";
             hitIndex = i;
-            let nx = -uy;
-            let ny = ux;
+            let nx = segment.nx;
+            let ny = segment.ny;
             if (dx * nx + dy * ny > 0) {
               nx = -nx;
               ny = -ny;
@@ -1875,7 +1933,7 @@
         // Intersect moving collectors
         for (let i = 0; i < state.collectors.length; i++) {
           const col = state.collectors[i];
-          const pos = getCollectorPos(col);
+          const pos = collectorPositions[i];
           const hit = rayCircleIntersect(ox, oy, dx, dy, pos.x, pos.y, col.radius + 4);
           if (hit && hit.t < bestT) {
             bestT = hit.t;
@@ -1919,8 +1977,9 @@
             }
           }
 
-          dx = rdx;
-          dy = rdy;
+          const reflectedLength = Math.hypot(rdx, rdy) || 1;
+          dx = rdx / reflectedLength;
+          dy = rdy / reflectedLength;
           ox = hitPoint.x;
           oy = hitPoint.y;
           lastShard = hitIndex;
@@ -1938,7 +1997,8 @@
   }
 
   function spawnBeamParticles(x, y, type, count = 2) {
-    if (state.beamParticles.length > 140) return;
+    count = Math.min(count, 140 - state.beamParticles.length);
+    if (count <= 0) return;
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = (type === "collector" ? 55 : 32) + Math.random() * 55;
@@ -1963,24 +2023,29 @@
   }
 
   function updateBeamParticles(dt) {
-    // Emit fresh sparks at active bounce and collector impact points
-    for (const hit of state.beamHits) {
-      if (hit.type === "shard" && Math.random() < 0.35) {
-        spawnBeamParticles(hit.x, hit.y, "shard", 1);
-      } else if (hit.type === "collector" && Math.random() < 0.65) {
-        spawnBeamParticles(hit.x, hit.y, "collector", 2);
+    state.particleEmissionTimer += dt;
+    if (state.particleEmissionTimer >= 0.08) {
+      state.particleEmissionTimer %= 0.08;
+      for (const hit of state.beamHits) {
+        if (hit.type === "shard") {
+          spawnBeamParticles(hit.x, hit.y, "shard", 1);
+        } else if (hit.type === "collector") {
+          spawnBeamParticles(hit.x, hit.y, "collector", 2);
+        }
       }
     }
 
-    for (let i = state.beamParticles.length - 1; i >= 0; i--) {
+    let remaining = 0;
+    for (let i = 0; i < state.beamParticles.length; i++) {
       const p = state.beamParticles[i];
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.vx *= 0.96;
       p.vy *= 0.96;
       p.life -= dt;
-      if (p.life <= 0) state.beamParticles.splice(i, 1);
+      if (p.life > 0) state.beamParticles[remaining++] = p;
     }
+    state.beamParticles.length = remaining;
   }
 
   function drawSymmetryAxes() {
@@ -2081,14 +2146,17 @@
     ctx.stroke();
 
     // Keep the two split routes visually distinct while they share the same glass.
-    for (const seg of state.beamSegments) {
-      ctx.strokeStyle = seg.lane === 0
+    for (let lane = 0; lane < 2; lane++) {
+      ctx.strokeStyle = lane === 0
         ? "rgba(142, 226, 255, 0.78)"
         : "rgba(255, 210, 122, 0.78)";
       ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.moveTo(seg.x1, seg.y1);
-      ctx.lineTo(seg.x2, seg.y2);
+      for (const seg of state.beamSegments) {
+        if (seg.lane !== lane) continue;
+        ctx.moveTo(seg.x1, seg.y1);
+        ctx.lineTo(seg.x2, seg.y2);
+      }
       ctx.stroke();
     }
 
@@ -2101,16 +2169,19 @@
         const t = ((state.time * 1.45 + i / pulseCount + sIdx * 0.23) % 1 + 1) % 1;
         const px = seg.x1 + (seg.x2 - seg.x1) * t;
         const py = seg.y1 + (seg.y2 - seg.y1) * t;
-        const pg = ctx.createRadialGradient(px, py, 0.5, px, py, 9);
-        pg.addColorStop(0, "rgba(255, 255, 245, 0.9)");
-        pg.addColorStop(0.5, "rgba(255, 214, 128, 0.42)");
-        pg.addColorStop(1, "rgba(0, 0, 0, 0)");
-        ctx.fillStyle = pg;
+        ctx.globalAlpha = 0.38;
+        ctx.fillStyle = seg.lane === 0 ? "#8ee2ff" : "#ffd27a";
         ctx.beginPath();
-        ctx.arc(px, py, 9, 0, Math.PI * 2);
+        ctx.arc(px, py, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 0.92;
+        ctx.fillStyle = "#fffef4";
+        ctx.beginPath();
+        ctx.arc(px, py, 2.4, 0, Math.PI * 2);
         ctx.fill();
       }
     }
+    ctx.globalAlpha = 1;
 
     // Bounce / impact flares
     for (const hit of state.beamHits) {
@@ -2382,17 +2453,18 @@
     updateTutorial();
 
     // Smoothly interpolate heliostat, nodes, and shard rotations
-    state.heliostat.angle += (state.heliostat.targetAngle - state.heliostat.angle) * Math.min(1, dt * 10);
+    state.heliostat.angle += (state.heliostat.targetAngle - state.heliostat.angle) * interpolationFactor(dt, 10);
     for (const node of state.nodes) {
-      node.mirrorAngle += (node.targetMirrorAngle - node.mirrorAngle) * Math.min(1, dt * 12);
+      node.mirrorAngle += (node.targetMirrorAngle - node.mirrorAngle) * interpolationFactor(dt, 12);
     }
     for (const shard of state.shards) {
-      shard.angle += (shard.targetAngle - shard.angle) * Math.min(1, dt * 14);
+      shard.angle += (shard.targetAngle - shard.angle) * interpolationFactor(dt, 14);
     }
 
     // Move orbiting collectors
     for (const col of state.collectors) {
-      col.angle += col.speed * dt;
+      col.angle = (col.angle + col.speed * dt) % (Math.PI * 2);
+      if (col.angle < 0) col.angle += Math.PI * 2;
     }
 
     // Trace real-time light beam reflections

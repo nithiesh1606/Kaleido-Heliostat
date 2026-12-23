@@ -274,7 +274,7 @@
         state.level = {
           number: 2,
           name: "SHATTERED PRISM",
-          goalHint: "Compensate for misaligned axes & unstable floor tiles",
+          goalHint: "Align both split lanes · Light A & B simultaneously",
           safeFloor: false
         };
         state.tutorial.done = true;
@@ -1361,6 +1361,36 @@
     };
   }
 
+  function drawSplitLanes() {
+    if (state.level.number !== 2) return;
+    const cx = CONFIG.logicalWidth * 0.5;
+    const cy = CONFIG.logicalHeight * 0.5;
+    const r = CONFIG.radii.windowInnerRim - 4;
+
+    ctx.save();
+    // Subtle split-lane shading separating Lane I (right/upper) and Lane II (left/lower)
+    ctx.strokeStyle = "rgba(255, 210, 122, 0.24)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 6, -Math.PI / 2 + 0.08, Math.PI / 2 - 0.08);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(142, 226, 255, 0.24)";
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 6, Math.PI / 2 + 0.08, (3 * Math.PI) / 2 - 0.08);
+    ctx.stroke();
+
+    // Subtle lane labels at the outer rim
+    ctx.font = "600 10px 'Segoe UI', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(255, 210, 122, 0.55)";
+    ctx.fillText("LANE I", cx + r - 38, cy);
+    ctx.fillStyle = "rgba(142, 226, 255, 0.55)";
+    ctx.fillText("LANE II", cx - r + 38, cy);
+    ctx.restore();
+  }
+
   function drawCollectorTracks() {
     const cx = CONFIG.logicalWidth * 0.5;
     const cy = CONFIG.logicalHeight * 0.5;
@@ -2006,6 +2036,9 @@
 
     // Symmetry axes & misaligned deflection guides
     drawSymmetryAxes();
+
+    // Level 2 split-lane guides
+    drawSplitLanes();
 
     // Crumbling stained-glass floor tiles
     drawFloorTiles();

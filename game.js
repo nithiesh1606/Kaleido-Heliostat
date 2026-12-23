@@ -49,6 +49,24 @@
   let audioContext = null;
   let audioMaster = null;
   const pendingAudioSounds = [];
+  const PROGRESS_STORAGE_KEY = "kaleidoHeliostat.unlockedLevel";
+
+  function readUnlockedLevel() {
+    try {
+      return window.localStorage.getItem(PROGRESS_STORAGE_KEY) === "2" ? 2 : 1;
+    } catch (error) {
+      console.warn("Unable to read saved level progress", error);
+      return 1;
+    }
+  }
+
+  function saveUnlockedLevel(level) {
+    try {
+      window.localStorage.setItem(PROGRESS_STORAGE_KEY, String(level));
+    } catch (error) {
+      console.warn("Unable to save level progress", error);
+    }
+  }
 
   const state = {
     time: 0,
@@ -77,6 +95,10 @@
       goalHint: "Rotate or drag shards to illuminate the moving collector",
       safeFloor: true
     },
+    unlockedLevel: readUnlockedLevel(),
+    levelSelectOpen: false,
+    selectedLevel: 1,
+    selectionMessage: "",
     tutorial: {
       step: 0, // 0: move, 1: rotate shard, 2: bounce beam, 3: hit collector, 4: complete
       done: false,
@@ -259,8 +281,17 @@
   function updateHoverState() {
     if (!state.pointer.inside) {
       state.pointer.hoveredNode = -1;
+      state.pointer.hoveredShard = -1;
       state.pointer.hoveredCenter = false;
       canvas.style.cursor = "default";
+      return;
+    }
+
+    if (state.levelSelectOpen) {
+      state.pointer.hoveredNode = -1;
+      state.pointer.hoveredShard = -1;
+      state.pointer.hoveredCenter = false;
+      canvas.style.cursor = "pointer";
       return;
     }
 
@@ -349,6 +380,21 @@
     }
   }
 
+  function getLevelCardBounds(level) {
+    const cx = CONFIG.logicalWidth * 0.5;
+    return {
+      x: cx + (level === 1 ? -280 : 20),
+      y: 284,
+      width: 260,
+      height: 174
+    };
+  }
+
+  function pointInBounds(point, bounds) {
+    return point.x >= bounds.x && point.x <= bounds.x + bounds.width &&
+      point.y >= bounds.y && point.y <= bounds.y + bounds.height;
+  }
+
   function handleCanvasClick(button = 0) {
     const cx = CONFIG.logicalWidth * 0.5;
     const cy = CONFIG.logicalHeight * 0.5;
@@ -388,7 +434,29 @@
       "KeyW", "KeyA", "KeyS", "KeyD"
     ]);
 
+    function openLevelSelection(level = state.level.number) {
+      state.levelSelectOpen = true;
+      state.selectedLevel = level;
+      state.selectionMessage = "";
+      state.keys.clear();
+    }
+
+    function selectLevel(level) {
+      state.selectedLevel = level;
+      if (level > state.unlockedLevel) {
+        state.selectionMessage = "Complete Level 1 to unlock this level.";
+        return;
+      }
+      loadLevel(level);
+    }
+
     function loadLevel(num) {
+      if (num === 2 && state.unlockedLevel < 2) {
+        openLevelSelection(2);
+        state.selectionMessage = "Complete Level 1 to unlock this level.";
+        return;
+      }
+
       state.dayProgress = 0;
       state.dayComplete = false;
       state.dayFailed = false;
@@ -396,6 +464,9 @@
       state.levelElapsed = 0;
       state.screenShake = 0;
       state.screenFlash = 0;
+      state.levelSelectOpen = false;
+      state.selectedLevel = num;
+      state.selectionMessage = "";
       state.beamSegments = [];
       state.beamHits = [];
       state.beamParticles = [];
@@ -470,6 +541,27 @@
 
     window.addEventListener("keydown", (e) => {
       unlockAudio();
+      if (state.levelSelectOpen) {
+        if (e.code === "Escape" || e.code === "KeyL") {
+          state.levelSelectOpen = false;
+          state.selectionMessage = "";
+        } else if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
+          state.selectedLevel = state.selectedLevel === 1 ? 2 : 1;
+          state.selectionMessage = "";
+        } else if (e.code === "Digit1") {
+          selectLevel(1);
+        } else if (e.code === "Digit2") {
+          selectLevel(2);
+        } else if (e.code === "Enter") {
+          selectLevel(state.selectedLevel);
+        }
+        return;
+      }
+
+      if (e.code === "KeyL") {
+        openLevelSelection();
+        return;
+      }
       if (moveKeys.has(e.code)) {
         e.preventDefault();
         state.keys.add(e.code);
@@ -479,7 +571,11 @@
       } else if (e.code === "Digit1") {
         loadLevel(1);
       } else if (e.code === "Digit2") {
-        loadLevel(2);
+        if (state.unlockedLevel >= 2) loadLevel(2);
+        else {
+          openLevelSelection(2);
+          state.selectionMessage = "Complete Level 1 to unlock this level.";
+        }
       } else if ((e.code === "Enter" || e.code === "KeyN") && state.dayComplete && state.level.number === 1) {
         loadLevel(2);
       }
@@ -549,6 +645,19 @@
       state.pointer.x = pos.x;
       state.pointer.y = pos.y;
       state.pointer.inside = true;
+      if (state.levelSelectOpen) {
+        const leftCard = getLevelCardBounds(1);
+        const rightCard = getLevelCardBounds(2);
+        if (pointInBounds(pos, leftCard)) {
+          selectLevel(1);
+        } else if (pointInBounds(pos, rightCard)) {
+          selectLevel(2);
+        } else {
+          state.levelSelectOpen = false;
+          state.selectionMessage = "";
+        }
+        return;
+      }
       updateHoverState();
 
       if (e.button === 0 && state.pointer.hoveredShard !== -1) {
@@ -706,6 +815,96 @@
       ctx.fillText(textLine, x, y + index * lineHeight);
     });
     return lines.length;
+  }
+
+  function drawLevelSelection() {
+    const cx = CONFIG.logicalWidth * 0.5;
+    const cy = CONFIG.logicalHeight * 0.5;
+    ctx.save();
+    ctx.fillStyle = "rgba(2, 4, 11, 0.78)";
+    ctx.fillRect(0, 0, CONFIG.logicalWidth, CONFIG.logicalHeight);
+
+    const panelX = cx - 308;
+    const panelY = cy - 162;
+    drawHudPanel(panelX, panelY, 616, 324, "rgba(227, 192, 114, 0.78)");
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#ffe6a8";
+    ctx.font = "700 16px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("CHOOSE YOUR DESTINATION", cx, panelY + 18);
+    ctx.fillStyle = "rgba(190, 216, 242, 0.8)";
+    ctx.font = "500 10px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("Choose a level to begin, replay, or advance.", cx, panelY + 43);
+
+    const cards = [
+      {
+        level: 1,
+        name: "GUIDED STARTER",
+        objective: "Illuminate the moving collector.",
+        difficulty: "DIFFICULTY · GUIDED",
+        detail: "One lane · stable floor"
+      },
+      {
+        level: 2,
+        name: "SHATTERED PRISM",
+        objective: "Light both collectors via split beams.",
+        difficulty: "DIFFICULTY · ADVANCED",
+        detail: "Fast orbits · axis drift · 2s tiles"
+      }
+    ];
+
+    for (const card of cards) {
+      const bounds = getLevelCardBounds(card.level);
+      const locked = card.level > state.unlockedLevel;
+      const hovered = state.pointer.inside && pointInBounds(state.pointer, bounds);
+      ctx.fillStyle = locked ? "rgba(10, 13, 22, 0.94)" : "rgba(13, 22, 38, 0.94)";
+      ctx.strokeStyle = locked
+        ? hovered || state.selectedLevel === card.level
+          ? "rgba(255, 150, 138, 0.82)"
+          : "rgba(132, 145, 166, 0.42)"
+        : hovered || state.selectedLevel === card.level
+          ? card.level === 1 ? "rgba(142, 226, 255, 0.92)" : "rgba(255, 210, 122, 0.92)"
+          : "rgba(181, 139, 61, 0.48)";
+      ctx.lineWidth = hovered || state.selectedLevel === card.level ? 2 : 1;
+      ctx.beginPath();
+      ctx.roundRect(bounds.x, bounds.y, bounds.width, bounds.height, 9);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = "left";
+      ctx.fillStyle = locked ? "rgba(165, 177, 194, 0.7)" : card.level === 1 ? "#8ee2ff" : "#ffd27a";
+      ctx.font = "700 9px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText(`LEVEL 0${card.level}`, bounds.x + 14, bounds.y + 13);
+      ctx.fillStyle = locked ? "rgba(210, 218, 230, 0.65)" : "#f2f5fb";
+      ctx.font = "700 13px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText(card.name, bounds.x + 14, bounds.y + 31);
+      ctx.fillStyle = locked ? "rgba(180, 192, 209, 0.56)" : "rgba(190, 216, 242, 0.74)";
+      ctx.font = "600 8px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText("OBJECTIVE", bounds.x + 14, bounds.y + 59);
+      ctx.fillStyle = locked ? "rgba(205, 213, 225, 0.62)" : "#e8f0fc";
+      ctx.font = "500 10px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText(card.objective, bounds.x + 14, bounds.y + 73);
+      ctx.fillStyle = locked ? "rgba(180, 192, 209, 0.56)" : "rgba(227, 192, 114, 0.88)";
+      ctx.font = "600 9px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText(card.difficulty, bounds.x + 14, bounds.y + 105);
+      ctx.fillStyle = locked ? "rgba(180, 192, 209, 0.56)" : "rgba(205, 219, 239, 0.8)";
+      ctx.font = "500 9px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText(card.detail, bounds.x + 14, bounds.y + 121);
+
+      ctx.fillStyle = locked ? "rgba(255, 150, 138, 0.8)" : "rgba(158, 245, 194, 0.88)";
+      ctx.font = "700 8px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText(
+        locked ? "LOCKED · COMPLETE LEVEL 1" : card.level === 1 ? "AVAILABLE · CLICK OR PRESS 1" : "UNLOCKED · CLICK OR PRESS 2",
+        bounds.x + 14,
+        bounds.y + 151
+      );
+    }
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = state.selectionMessage ? "#ffb5a8" : "rgba(190, 216, 242, 0.78)";
+    ctx.font = "500 10px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(state.selectionMessage || "← / → select  ·  Enter play  ·  Esc close", cx, panelY + 286);
+    ctx.restore();
   }
 
   function drawCornerTracery(target, w, h) {
@@ -2166,6 +2365,7 @@
     state.time += dt;
     state.screenShake = Math.max(0, state.screenShake - dt * 18);
     state.screenFlash = Math.max(0, state.screenFlash - dt * 1.8);
+    if (state.levelSelectOpen) return;
     if (state.dayFailed) {
       updateBeamParticles(dt);
       updateRipples(dt);
@@ -2258,6 +2458,10 @@
     state.losingLight = anyLosing && !state.dayComplete;
     if (state.dayProgress >= 1 && !state.dayComplete) {
       state.dayComplete = true;
+      if (state.level.number === 1 && state.unlockedLevel < 2) {
+        state.unlockedLevel = 2;
+        saveUnlockedLevel(state.unlockedLevel);
+      }
       spawnRipple(CONFIG.logicalWidth * 0.5, CONFIG.logicalHeight * 0.5, "#fff2c2");
       spawnBeamParticles(CONFIG.logicalWidth * 0.5, CONFIG.logicalHeight * 0.5, "collector", 24);
       state.screenShake = Math.max(state.screenShake, 1.5);
@@ -2561,8 +2765,8 @@
       ctx.fillStyle = "rgba(227, 192, 114, 0.82)";
       ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
       const nextPrompt = state.level.number === 1
-        ? "Press Enter / N for Level 2  ·  R to Replay"
-        : "Press R to Replay  ·  1 for Level 1";
+        ? "Press Enter / N for Level 2  ·  L for Levels  ·  R to Replay"
+        : "Press L for Levels  ·  R to Replay  ·  1 for Level 1";
       ctx.fillText(nextPrompt, cx, cardY + 108);
     } else if (state.dayFailed) {
       const cardW = 340;
@@ -2594,14 +2798,16 @@
 
       ctx.fillStyle = "rgba(255, 178, 154, 0.82)";
       ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillText("Press R to replay  ·  1/2 to switch level", cx, cardY + 108);
+      ctx.fillText("Press R to replay  ·  L for levels", cx, cardY + 108);
     }
+
+    if (state.levelSelectOpen) drawLevelSelection();
 
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
     ctx.fillStyle = "rgba(182, 198, 228, 0.56)";
     ctx.font = "500 12px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText("WASD/Arrows: move  ·  Drag shards: reposition  ·  Click shard: rotate  ·  Wheel: adjust shard/source  ·  1/2: level  ·  R: reset", cx, h - 18);
+    ctx.fillText("WASD/Arrows: move  ·  Drag shards: reposition  ·  Click shard: rotate  ·  Wheel: adjust shard/source  ·  1/2: level  ·  L: levels  ·  R: replay", cx, h - 18);
     ctx.restore();
   }
 

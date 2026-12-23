@@ -5,19 +5,37 @@
     logicalWidth: 1280,
     logicalHeight: 720,
     aspectRatio: 1280 / 720,
-    moteCount: 38,
+    symmetry: 12,
+    moteCount: 34,
+    radii: {
+      windowOuter: 332,
+      windowInnerRim: 308,
+      outerPetalInner: 244,
+      mosaicOuter: 238,
+      mosaicInner: 176,
+      socketRing: 207,
+      rosetteOuter: 170,
+      rosetteInner: 108,
+      heliostatBezel: 96,
+      heliostatCore: 44
+    },
     palette: {
-      baseInner: "#12172b",
-      baseOuter: "#05060d",
-      leadDark: "#0b0d17",
-      leadEdge: "#2a3048",
-      goldAccent: "#d4a84f",
+      bgCenter: "#11162a",
+      bgMid: "#080b16",
+      bgEdge: "#04050a",
+      leadDark: "#090b12",
+      leadMid: "#1e2438",
+      brassDark: "#5e4620",
+      brassMid: "#b58b3d",
+      brassLight: "#e3c072",
+      glowGold: "rgba(227, 192, 114, 0.35)",
+      glowCyan: "rgba(104, 178, 232, 0.28)",
       glass: [
-        ["rgba(32, 74, 148, 0.34)", "rgba(15, 31, 70, 0.56)"],   // Sapphire
-        ["rgba(96, 48, 138, 0.32)", "rgba(40, 18, 66, 0.56)"],   // Amethyst
-        ["rgba(22, 104, 96, 0.30)", "rgba(10, 44, 46, 0.56)"],   // Emerald
-        ["rgba(142, 42, 68, 0.30)", "rgba(56, 16, 30, 0.56)"],   // Ruby
-        ["rgba(168, 120, 40, 0.28)", "rgba(62, 40, 14, 0.56)"]   // Amber
+        ["rgba(38, 86, 168, 0.42)", "rgba(14, 28, 66, 0.68)"],   // Sapphire
+        ["rgba(108, 52, 152, 0.38)", "rgba(38, 16, 62, 0.68)"],  // Amethyst
+        ["rgba(24, 118, 108, 0.36)", "rgba(10, 42, 46, 0.68)"],  // Emerald
+        ["rgba(154, 46, 74, 0.36)", "rgba(54, 14, 28, 0.68)"],   // Ruby
+        ["rgba(176, 124, 38, 0.34)", "rgba(58, 38, 12, 0.68)"]   // Amber
       ]
     }
   };
@@ -31,7 +49,6 @@
   const state = {
     time: 0,
     lastTimestamp: 0,
-    scale: 1,
     motes: []
   };
 
@@ -39,12 +56,12 @@
     state.motes = Array.from({ length: CONFIG.moteCount }, () => ({
       x: Math.random() * CONFIG.logicalWidth,
       y: Math.random() * CONFIG.logicalHeight,
-      radius: 0.9 + Math.random() * 1.8,
-      speedY: -6 - Math.random() * 12,
-      driftAmp: 8 + Math.random() * 18,
-      driftFreq: 0.4 + Math.random() * 0.9,
+      radius: 0.8 + Math.random() * 1.5,
+      speedY: -5 - Math.random() * 10,
+      driftAmp: 6 + Math.random() * 14,
+      driftFreq: 0.35 + Math.random() * 0.75,
       phase: Math.random() * Math.PI * 2,
-      alpha: 0.14 + Math.random() * 0.32
+      alpha: 0.12 + Math.random() * 0.24
     }));
   }
 
@@ -66,30 +83,46 @@
     canvas.style.height = `${Math.floor(cssH)}px`;
     canvas.width = Math.floor(CONFIG.logicalWidth * dpr);
     canvas.height = Math.floor(CONFIG.logicalHeight * dpr);
-
-    state.scale = dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  function fillGlassFacet(target, path, colorPair, cx, cy, r) {
-    const grad = target.createRadialGradient(cx, cy, r * 0.12, cx, cy, r);
+  function fillGlassFacet(target, path, colorPair, cx, cy, r, highlightAlpha = 0.18) {
+    const grad = target.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
     grad.addColorStop(0, colorPair[0]);
     grad.addColorStop(1, colorPair[1]);
     target.fillStyle = grad;
     target.fill(path);
 
-    // Subtle lead caming stroke
+    // Dark lead caming
     target.lineWidth = 3.2;
     target.strokeStyle = CONFIG.palette.leadDark;
     target.stroke(path);
 
+    // Subtle inner luminous edge
     target.lineWidth = 1;
-    target.strokeStyle = "rgba(130, 148, 200, 0.12)";
+    target.strokeStyle = `rgba(170, 196, 240, ${highlightAlpha})`;
     target.stroke(path);
   }
 
+  function drawGlowingRing(target, cx, cy, radius, color, coreWidth, glowWidth, alpha) {
+    target.save();
+    target.globalAlpha = alpha;
+    target.strokeStyle = color;
+    target.lineWidth = glowWidth;
+    target.beginPath();
+    target.arc(cx, cy, radius, 0, Math.PI * 2);
+    target.stroke();
+
+    target.globalAlpha = Math.min(1, alpha * 2.1);
+    target.lineWidth = coreWidth;
+    target.beginPath();
+    target.arc(cx, cy, radius, 0, Math.PI * 2);
+    target.stroke();
+    target.restore();
+  }
+
   function drawCornerTracery(target, w, h) {
-    const size = 150;
+    const size = 165;
     const corners = [
       { x: 0, y: 0, sx: 1, sy: 1 },
       { x: w, y: 0, sx: -1, sy: 1 },
@@ -102,27 +135,26 @@
       target.translate(c.x, c.y);
       target.scale(c.sx, c.sy);
 
-      // Outer triangular stained-glass corner pane
       const outer = new Path2D();
       outer.moveTo(0, 0);
       outer.lineTo(size, 0);
-      outer.quadraticCurveTo(size * 0.35, size * 0.35, 0, size);
+      outer.quadraticCurveTo(size * 0.36, size * 0.36, 0, size);
       outer.closePath();
       fillGlassFacet(
         target,
         outer,
         CONFIG.palette.glass[idx % CONFIG.palette.glass.length],
-        size * 0.25,
-        size * 0.25,
-        size
+        size * 0.22,
+        size * 0.22,
+        size,
+        0.12
       );
 
-      // Inner diamond accent
       const inner = new Path2D();
-      inner.moveTo(16, 16);
-      inner.lineTo(54, 16);
-      inner.lineTo(36, 36);
-      inner.lineTo(16, 54);
+      inner.moveTo(14, 14);
+      inner.lineTo(68, 14);
+      inner.lineTo(42, 42);
+      inner.lineTo(14, 68);
       inner.closePath();
       fillGlassFacet(
         target,
@@ -130,7 +162,8 @@
         CONFIG.palette.glass[(idx + 2) % CONFIG.palette.glass.length],
         28,
         28,
-        56
+        64,
+        0.16
       );
 
       target.restore();
@@ -142,41 +175,38 @@
     const h = CONFIG.logicalHeight;
     const cx = w * 0.5;
     const cy = h * 0.5;
+    const n = CONFIG.symmetry;
+    const step = (Math.PI * 2) / n;
+    const R = CONFIG.radii;
 
     bgCanvas.width = w;
     bgCanvas.height = h;
 
-    // 1. Deep cathedral backdrop
-    const baseGrad = bgCtx.createRadialGradient(cx, cy, 40, cx, cy, w * 0.65);
-    baseGrad.addColorStop(0, CONFIG.palette.baseInner);
-    baseGrad.addColorStop(0.65, "#090b16");
-    baseGrad.addColorStop(1, CONFIG.palette.baseOuter);
+    // 1. Deep obsidian-indigo backdrop
+    const baseGrad = bgCtx.createRadialGradient(cx, cy, 40, cx, cy, w * 0.68);
+    baseGrad.addColorStop(0, CONFIG.palette.bgCenter);
+    baseGrad.addColorStop(0.58, CONFIG.palette.bgMid);
+    baseGrad.addColorStop(1, CONFIG.palette.bgEdge);
     bgCtx.fillStyle = baseGrad;
     bgCtx.fillRect(0, 0, w, h);
 
-    // 2. Subtle vertical lancet panels behind the rose window
+    // 2. Subtle gothic lancet grid behind the rose window
     const panelCount = 12;
     const panelW = w / panelCount;
     for (let i = 0; i < panelCount; i++) {
       const x = i * panelW;
-      const distFromCenter = Math.abs(i + 0.5 - panelCount / 2) / (panelCount / 2);
-      const panelAlpha = 0.08 + (1 - distFromCenter) * 0.06;
-      const pair = CONFIG.palette.glass[i % CONFIG.palette.glass.length];
-
-      const p = new Path2D();
-      p.rect(x, 0, panelW, h);
+      const dist = Math.abs(i + 0.5 - panelCount / 2) / (panelCount / 2);
       bgCtx.fillStyle = i % 2 === 0
-        ? `rgba(18, 28, 56, ${panelAlpha})`
-        : `rgba(28, 18, 46, ${panelAlpha * 0.9})`;
-      bgCtx.fill(p);
+        ? `rgba(18, 28, 56, ${0.14 - dist * 0.06})`
+        : `rgba(28, 18, 48, ${0.12 - dist * 0.05})`;
+      bgCtx.fillRect(x, 0, panelW, h);
 
-      // Faint lead seam
-      bgCtx.strokeStyle = "rgba(8, 10, 18, 0.72)";
+      bgCtx.strokeStyle = "rgba(8, 10, 18, 0.78)";
       bgCtx.lineWidth = 2;
       bgCtx.strokeRect(x, 0, panelW, h);
 
-      // Diagonal diamond lattice overlay
-      bgCtx.strokeStyle = "rgba(120, 142, 196, 0.045)";
+      // Subtle diamond leaded lattice
+      bgCtx.strokeStyle = "rgba(128, 152, 210, 0.05)";
       bgCtx.lineWidth = 1;
       bgCtx.beginPath();
       bgCtx.moveTo(x, 0);
@@ -186,136 +216,367 @@
       bgCtx.lineTo(x, h * 0.5);
       bgCtx.lineTo(x + panelW, h);
       bgCtx.stroke();
-
-      // Suppress unused warning if linters check
-      void pair;
     }
 
-    // 3. Kaleidoscopic stained-glass rose window
-    const petals = 12;
-    const step = (Math.PI * 2) / petals;
+    // 3. Outer dark halo behind the rose window for crisp separation
+    const halo = bgCtx.createRadialGradient(cx, cy, R.windowOuter - 20, cx, cy, R.windowOuter + 110);
+    halo.addColorStop(0, "rgba(70, 118, 200, 0.14)");
+    halo.addColorStop(0.45, "rgba(40, 26, 80, 0.08)");
+    halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+    bgCtx.fillStyle = halo;
+    bgCtx.beginPath();
+    bgCtx.arc(cx, cy, R.windowOuter + 110, 0, Math.PI * 2);
+    bgCtx.fill();
 
-    // Outer petal ring
-    const rOuter1 = 230;
-    const rOuter2 = 345;
-    for (let i = 0; i < petals; i++) {
+    // 4. Outer pointed lancet petals
+    for (let i = 0; i < n; i++) {
       const a0 = i * step - Math.PI / 2;
       const aMid = a0 + step * 0.5;
       const a1 = a0 + step;
 
-      const path = new Path2D();
-      path.moveTo(cx + Math.cos(a0) * rOuter1, cy + Math.sin(a0) * rOuter1);
-      path.quadraticCurveTo(
-        cx + Math.cos(aMid) * (rOuter2 + 26),
-        cy + Math.sin(aMid) * (rOuter2 + 26),
-        cx + Math.cos(a1) * rOuter1,
-        cy + Math.sin(a1) * rOuter1
+      const petal = new Path2D();
+      petal.moveTo(cx + Math.cos(a0) * R.outerPetalInner, cy + Math.sin(a0) * R.outerPetalInner);
+      petal.quadraticCurveTo(
+        cx + Math.cos(a0 + step * 0.18) * (R.windowInnerRim + 4),
+        cy + Math.sin(a0 + step * 0.18) * (R.windowInnerRim + 4),
+        cx + Math.cos(aMid) * (R.windowOuter - 4),
+        cy + Math.sin(aMid) * (R.windowOuter - 4)
       );
-      path.arc(cx, cy, rOuter1, a1, a0, true);
-      path.closePath();
+      petal.quadraticCurveTo(
+        cx + Math.cos(a1 - step * 0.18) * (R.windowInnerRim + 4),
+        cy + Math.sin(a1 - step * 0.18) * (R.windowInnerRim + 4),
+        cx + Math.cos(a1) * R.outerPetalInner,
+        cy + Math.sin(a1) * R.outerPetalInner
+      );
+      petal.arc(cx, cy, R.outerPetalInner, a1, a0, true);
+      petal.closePath();
 
       fillGlassFacet(
         bgCtx,
-        path,
+        petal,
         CONFIG.palette.glass[i % CONFIG.palette.glass.length],
-        cx + Math.cos(aMid) * (rOuter1 + 52),
-        cy + Math.sin(aMid) * (rOuter1 + 52),
-        120
+        cx + Math.cos(aMid) * 282,
+        cy + Math.sin(aMid) * 282,
+        66,
+        0.2
+      );
+
+      // Decorative inner trefoil wedge between petals
+      const wedge = new Path2D();
+      wedge.moveTo(cx + Math.cos(a0 - 0.1) * R.windowInnerRim, cy + Math.sin(a0 - 0.1) * R.windowInnerRim);
+      wedge.lineTo(cx + Math.cos(a0) * (R.outerPetalInner + 38), cy + Math.sin(a0) * (R.outerPetalInner + 38));
+      wedge.lineTo(cx + Math.cos(a0 + 0.1) * R.windowInnerRim, cy + Math.sin(a0 + 0.1) * R.windowInnerRim);
+      wedge.closePath();
+      fillGlassFacet(
+        bgCtx,
+        wedge,
+        CONFIG.palette.glass[(i + 3) % CONFIG.palette.glass.length],
+        cx + Math.cos(a0) * 290,
+        cy + Math.sin(a0) * 290,
+        36,
+        0.16
       );
     }
 
-    // Middle diamond ring
-    const rMid1 = 122;
-    const rMid2 = 228;
-    for (let i = 0; i < petals; i++) {
+    // 5. Geometric diamond/chevron mosaic ring
+    for (let i = 0; i < n; i++) {
       const a0 = i * step - Math.PI / 2;
       const aMid = a0 + step * 0.5;
       const a1 = a0 + step;
 
-      const path = new Path2D();
-      path.moveTo(cx + Math.cos(a0) * rMid1, cy + Math.sin(a0) * rMid1);
-      path.lineTo(cx + Math.cos(aMid) * rMid2, cy + Math.sin(aMid) * rMid2);
-      path.lineTo(cx + Math.cos(a1) * rMid1, cy + Math.sin(a1) * rMid1);
-      path.arc(cx, cy, rMid1, a1, a0, true);
-      path.closePath();
+      // Primary diamond facet
+      const diamond = new Path2D();
+      diamond.moveTo(cx + Math.cos(a0) * R.mosaicInner, cy + Math.sin(a0) * R.mosaicInner);
+      diamond.lineTo(cx + Math.cos(aMid) * R.mosaicOuter, cy + Math.sin(aMid) * R.mosaicOuter);
+      diamond.lineTo(cx + Math.cos(a1) * R.mosaicInner, cy + Math.sin(a1) * R.mosaicInner);
+      diamond.lineTo(cx + Math.cos(aMid) * (R.mosaicInner - 12), cy + Math.sin(aMid) * (R.mosaicInner - 12));
+      diamond.closePath();
 
       fillGlassFacet(
         bgCtx,
-        path,
-        CONFIG.palette.glass[(i + 2) % CONFIG.palette.glass.length],
-        cx + Math.cos(aMid) * (rMid1 + 55),
-        cy + Math.sin(aMid) * (rMid1 + 55),
-        95
+        diamond,
+        CONFIG.palette.glass[(i + 1) % CONFIG.palette.glass.length],
+        cx + Math.cos(aMid) * R.socketRing,
+        cy + Math.sin(aMid) * R.socketRing,
+        54,
+        0.2
       );
-    }
 
-    // Inner heliostat aperture ring
-    const rInner1 = 44;
-    const rInner2 = 118;
-    for (let i = 0; i < petals; i++) {
-      const a0 = i * step - Math.PI / 2;
-      const a1 = a0 + step;
-      const aMid = a0 + step * 0.5;
-
-      const path = new Path2D();
-      path.moveTo(cx + Math.cos(a0) * rInner1, cy + Math.sin(a0) * rInner1);
-      path.lineTo(cx + Math.cos(a0) * rInner2, cy + Math.sin(a0) * rInner2);
-      path.arc(cx, cy, rInner2, a0, a1);
-      path.lineTo(cx + Math.cos(a1) * rInner1, cy + Math.sin(a1) * rInner1);
-      path.arc(cx, cy, rInner1, a1, a0, true);
-      path.closePath();
-
+      // Flanking triangular panes
+      const triA = new Path2D();
+      triA.moveTo(cx + Math.cos(a0) * R.mosaicInner, cy + Math.sin(a0) * R.mosaicInner);
+      triA.lineTo(cx + Math.cos(a0) * R.mosaicOuter, cy + Math.sin(a0) * R.mosaicOuter);
+      triA.lineTo(cx + Math.cos(aMid) * R.mosaicOuter, cy + Math.sin(aMid) * R.mosaicOuter);
+      triA.closePath();
       fillGlassFacet(
         bgCtx,
-        path,
+        triA,
         CONFIG.palette.glass[(i + 4) % CONFIG.palette.glass.length],
-        cx + Math.cos(aMid) * 80,
-        cy + Math.sin(aMid) * 80,
-        64
+        cx + Math.cos(a0 + step * 0.16) * 218,
+        cy + Math.sin(a0 + step * 0.16) * 218,
+        42,
+        0.14
+      );
+
+      const triB = new Path2D();
+      triB.moveTo(cx + Math.cos(a1) * R.mosaicInner, cy + Math.sin(a1) * R.mosaicInner);
+      triB.lineTo(cx + Math.cos(a1) * R.mosaicOuter, cy + Math.sin(a1) * R.mosaicOuter);
+      triB.lineTo(cx + Math.cos(aMid) * R.mosaicOuter, cy + Math.sin(aMid) * R.mosaicOuter);
+      triB.closePath();
+      fillGlassFacet(
+        bgCtx,
+        triB,
+        CONFIG.palette.glass[(i + 2) % CONFIG.palette.glass.length],
+        cx + Math.cos(a1 - step * 0.16) * 218,
+        cy + Math.sin(a1 - step * 0.16) * 218,
+        42,
+        0.14
       );
     }
 
-    // Concentric lead rings
-    [rInner1, rInner2, rMid1, rOuter1, rOuter2].forEach((radius, idx) => {
+    // 6. Inner star rosette ring
+    for (let i = 0; i < n; i++) {
+      const a0 = i * step - Math.PI / 2;
+      const aMid = a0 + step * 0.5;
+      const a1 = a0 + step;
+
+      const segment = new Path2D();
+      segment.moveTo(cx + Math.cos(a0) * R.rosetteInner, cy + Math.sin(a0) * R.rosetteInner);
+      segment.lineTo(cx + Math.cos(a0) * R.rosetteOuter, cy + Math.sin(a0) * R.rosetteOuter);
+      segment.arc(cx, cy, R.rosetteOuter, a0, a1);
+      segment.lineTo(cx + Math.cos(a1) * R.rosetteInner, cy + Math.sin(a1) * R.rosetteInner);
+      segment.arc(cx, cy, R.rosetteInner, a1, a0, true);
+      segment.closePath();
+
+      fillGlassFacet(
+        bgCtx,
+        segment,
+        CONFIG.palette.glass[(i + 3) % CONFIG.palette.glass.length],
+        cx + Math.cos(aMid) * 140,
+        cy + Math.sin(aMid) * 140,
+        48,
+        0.2
+      );
+    }
+
+    // 7. Crisp radial symmetry lines (12 primary + 12 secondary)
+    for (let i = 0; i < n * 2; i++) {
+      const angle = i * (step * 0.5) - Math.PI / 2;
+      const isPrimary = i % 2 === 0;
+      const rStart = isPrimary ? R.heliostatBezel : R.rosetteInner;
+      const rEnd = isPrimary ? R.windowOuter : R.windowInnerRim;
+
       bgCtx.beginPath();
-      bgCtx.arc(cx, cy, radius, 0, Math.PI * 2);
-      bgCtx.lineWidth = idx === 4 ? 5 : 3;
+      bgCtx.moveTo(cx + Math.cos(angle) * rStart, cy + Math.sin(angle) * rStart);
+      bgCtx.lineTo(cx + Math.cos(angle) * rEnd, cy + Math.sin(angle) * rEnd);
+      bgCtx.strokeStyle = isPrimary ? CONFIG.palette.leadDark : "rgba(10, 12, 20, 0.72)";
+      bgCtx.lineWidth = isPrimary ? 3.5 : 1.6;
+      bgCtx.stroke();
+
+      bgCtx.beginPath();
+      bgCtx.moveTo(cx + Math.cos(angle) * rStart, cy + Math.sin(angle) * rStart);
+      bgCtx.lineTo(cx + Math.cos(angle) * rEnd, cy + Math.sin(angle) * rEnd);
+      bgCtx.strokeStyle = isPrimary
+        ? "rgba(227, 192, 114, 0.2)"
+        : "rgba(130, 178, 232, 0.12)";
+      bgCtx.lineWidth = 1;
+      bgCtx.stroke();
+    }
+
+    // 8. Concentric structural lead rings + subtle glowing borders
+    const rings = [
+      { r: R.windowOuter, color: CONFIG.palette.brassLight, glow: 9, core: 2, alpha: 0.26 },
+      { r: R.windowInnerRim, color: "rgba(120, 186, 240, 0.9)", glow: 6, core: 1.2, alpha: 0.16 },
+      { r: R.outerPetalInner, color: CONFIG.palette.brassMid, glow: 5, core: 1.2, alpha: 0.18 },
+      { r: R.mosaicOuter, color: CONFIG.palette.leadMid, glow: 4, core: 1.2, alpha: 0.24 },
+      { r: R.mosaicInner, color: "rgba(120, 186, 240, 0.9)", glow: 6, core: 1.2, alpha: 0.15 },
+      { r: R.rosetteOuter, color: CONFIG.palette.brassMid, glow: 5, core: 1.2, alpha: 0.18 },
+      { r: R.rosetteInner, color: CONFIG.palette.brassLight, glow: 6, core: 1.4, alpha: 0.22 }
+    ];
+
+    rings.forEach(({ r, color, glow, core, alpha }) => {
+      // Heavy lead caming bed
+      bgCtx.beginPath();
+      bgCtx.arc(cx, cy, r, 0, Math.PI * 2);
+      bgCtx.lineWidth = r === R.windowOuter ? 7 : 4;
       bgCtx.strokeStyle = CONFIG.palette.leadDark;
       bgCtx.stroke();
 
-      bgCtx.beginPath();
-      bgCtx.arc(cx, cy, radius, 0, Math.PI * 2);
-      bgCtx.lineWidth = 1;
-      bgCtx.strokeStyle = idx === 0
-        ? "rgba(212, 168, 79, 0.38)"
-        : "rgba(130, 148, 200, 0.14)";
-      bgCtx.stroke();
+      drawGlowingRing(bgCtx, cx, cy, r, color, core, glow, alpha);
     });
 
-    // Center dark medallion
-    bgCtx.beginPath();
-    bgCtx.arc(cx, cy, rInner1 - 2, 0, Math.PI * 2);
-    bgCtx.fillStyle = "#080a14";
-    bgCtx.fill();
+    // 9. Twelve perimeter puzzle-node sockets (clean anchors for future mechanics)
+    for (let i = 0; i < n; i++) {
+      const a = i * step - Math.PI / 2;
+      const sx = cx + Math.cos(a) * R.socketRing;
+      const sy = cy + Math.sin(a) * R.socketRing;
 
-    // 4. Corner stained-glass tracery
+      bgCtx.beginPath();
+      bgCtx.arc(sx, sy, 10, 0, Math.PI * 2);
+      bgCtx.fillStyle = "#0a0d18";
+      bgCtx.fill();
+      bgCtx.lineWidth = 2;
+      bgCtx.strokeStyle = CONFIG.palette.brassMid;
+      bgCtx.stroke();
+
+      bgCtx.beginPath();
+      bgCtx.arc(sx, sy, 4, 0, Math.PI * 2);
+      bgCtx.fillStyle = "rgba(126, 188, 240, 0.35)";
+      bgCtx.fill();
+    }
+
+    // 10. Corner stained-glass tracery
     drawCornerTracery(bgCtx, w, h);
 
-    // 5. Outer vignette & frame bevel
-    const vignette = bgCtx.createRadialGradient(cx, cy, h * 0.25, cx, cy, w * 0.62);
+    // 11. Subtle vignette & outer brass-lead border
+    const vignette = bgCtx.createRadialGradient(cx, cy, h * 0.3, cx, cy, w * 0.64);
     vignette.addColorStop(0, "rgba(0, 0, 0, 0)");
     vignette.addColorStop(1, "rgba(2, 3, 8, 0.72)");
     bgCtx.fillStyle = vignette;
     bgCtx.fillRect(0, 0, w, h);
 
-    bgCtx.strokeStyle = CONFIG.palette.leadEdge;
+    bgCtx.strokeStyle = "rgba(181, 139, 61, 0.32)";
     bgCtx.lineWidth = 2;
     bgCtx.strokeRect(10, 10, w - 20, h - 20);
+    bgCtx.strokeStyle = "rgba(10, 12, 20, 0.9)";
+    bgCtx.lineWidth = 4;
+    bgCtx.strokeRect(6, 6, w - 12, h - 12);
+  }
+
+  function drawHeliostat(cx, cy, time) {
+    const R = CONFIG.radii;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 1.45);
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Soft ambient core glow behind the mechanism
+    const glow = ctx.createRadialGradient(0, 0, 18, 0, 0, R.heliostatBezel + 42);
+    glow.addColorStop(0, `rgba(227, 192, 114, ${0.24 + pulse * 0.1})`);
+    glow.addColorStop(0.55, `rgba(104, 178, 232, ${0.09 + pulse * 0.05})`);
+    glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, R.heliostatBezel + 42, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Outer brass bezel housing
+    const bezelGrad = ctx.createRadialGradient(0, 0, R.heliostatBezel - 18, 0, 0, R.heliostatBezel);
+    bezelGrad.addColorStop(0, "#1c1f2e");
+    bezelGrad.addColorStop(0.65, "#3a2e1a");
+    bezelGrad.addColorStop(1, CONFIG.palette.brassMid);
+    ctx.fillStyle = bezelGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, R.heliostatBezel, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = CONFIG.palette.leadDark;
+    ctx.stroke();
+
+    // Graduated astronomical degree ticks
+    const tickCount = 48;
+    for (let i = 0; i < tickCount; i++) {
+      const a = (i / tickCount) * Math.PI * 2;
+      const major = i % 4 === 0;
+      const r0 = major ? R.heliostatBezel - 14 : R.heliostatBezel - 8;
+      const r1 = R.heliostatBezel - 3;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+      ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+      ctx.strokeStyle = major ? "rgba(227, 192, 114, 0.85)" : "rgba(227, 192, 114, 0.32)";
+      ctx.lineWidth = major ? 2 : 1;
+      ctx.stroke();
+    }
+
+    // Slowly rotating inner astrolabe ring
+    ctx.save();
+    ctx.rotate(time * 0.14);
+
+    ctx.fillStyle = "#0b0e1a";
+    ctx.beginPath();
+    ctx.arc(0, 0, R.heliostatBezel - 18, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = CONFIG.palette.brassMid;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, R.heliostatBezel - 22, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Four cardinal brass struts
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * R.heliostatCore, Math.sin(a) * R.heliostatCore);
+      ctx.lineTo(Math.cos(a) * (R.heliostatBezel - 22), Math.sin(a) * (R.heliostatBezel - 22));
+      ctx.strokeStyle = CONFIG.palette.brassLight;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      // Strut rivet
+      const rx = Math.cos(a) * (R.heliostatBezel - 28);
+      const ry = Math.sin(a) * (R.heliostatBezel - 28);
+      ctx.beginPath();
+      ctx.arc(rx, ry, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = CONFIG.palette.brassLight;
+      ctx.fill();
+    }
+
+    ctx.restore();
+
+    // Counter-rotating inner aperture frame
+    ctx.save();
+    ctx.rotate(-time * 0.22);
+    ctx.strokeStyle = "rgba(130, 194, 244, 0.45)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      const x = Math.cos(a) * (R.heliostatCore + 12);
+      const y = Math.sin(a) * (R.heliostatCore + 12);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+
+    // Central heliostat mirror crystal
+    const mirrorGrad = ctx.createRadialGradient(-10, -10, 4, 0, 0, R.heliostatCore);
+    mirrorGrad.addColorStop(0, `rgba(255, 244, 206, ${0.88 + pulse * 0.1})`);
+    mirrorGrad.addColorStop(0.28, "rgba(227, 192, 114, 0.72)");
+    mirrorGrad.addColorStop(0.65, "rgba(74, 134, 196, 0.55)");
+    mirrorGrad.addColorStop(1, "rgba(14, 22, 42, 0.96)");
+    ctx.fillStyle = mirrorGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, R.heliostatCore, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Mirror rim
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = CONFIG.palette.brassLight;
+    ctx.stroke();
+
+    // Specular diagonal glass reflection
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, R.heliostatCore - 4, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+    ctx.beginPath();
+    ctx.moveTo(-48, -10);
+    ctx.lineTo(18, -50);
+    ctx.lineTo(36, -32);
+    ctx.lineTo(-30, 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
   }
 
   function update(dt) {
     state.time += dt;
-
     for (const mote of state.motes) {
       mote.y += mote.speedY * dt;
       if (mote.y < -12) {
@@ -334,43 +595,30 @@
     ctx.clearRect(0, 0, w, h);
     ctx.drawImage(bgCanvas, 0, 0);
 
-    // Subtle breathing glow at the central heliostat core
-    const pulse = 0.5 + 0.5 * Math.sin(state.time * 1.4);
-    const coreGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, 90 + pulse * 24);
-    coreGrad.addColorStop(0, `rgba(212, 168, 79, ${0.22 + pulse * 0.14})`);
-    coreGrad.addColorStop(0.5, `rgba(110, 150, 235, ${0.07 + pulse * 0.05})`);
-    coreGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
-    ctx.fillStyle = coreGrad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 120, 0, Math.PI * 2);
-    ctx.fill();
+    // Subtle pulsing highlight on outer rose window border
+    const borderPulse = 0.08 + 0.06 * Math.sin(state.time * 1.1);
+    drawGlowingRing(ctx, cx, cy, CONFIG.radii.windowOuter, CONFIG.palette.brassLight, 1.5, 10, borderPulse);
+
+    // Central heliostat mechanism
+    drawHeliostat(cx, cy, state.time);
 
     // Ambient floating dust motes
     for (const mote of state.motes) {
       const mx = mote.x + Math.sin(state.time * mote.driftFreq + mote.phase) * mote.driftAmp;
-      const flicker = 0.7 + 0.3 * Math.sin(state.time * 1.8 + mote.phase);
+      const flicker = 0.65 + 0.35 * Math.sin(state.time * 1.7 + mote.phase);
       ctx.fillStyle = `rgba(232, 210, 158, ${mote.alpha * flicker})`;
       ctx.beginPath();
       ctx.arc(mx, mote.y, mote.radius, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Minimal title plate centered on the lower-safe area
+    // Minimal corner title stamp (keeps playfield unobstructed)
     ctx.save();
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-
-    ctx.fillStyle = "rgba(212, 168, 79, 0.85)";
-    ctx.font = "600 13px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText("G1462", cx, cy - 28);
-
-    ctx.fillStyle = "rgba(236, 240, 250, 0.92)";
-    ctx.font = "600 28px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText("KALEIDO HELIOSTAT", cx, cy + 4);
-
-    ctx.fillStyle = "rgba(166, 180, 214, 0.65)";
-    ctx.font = "400 13px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText("Single-Screen Stained-Glass Canvas Initialized", cx, cy + 32);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "rgba(227, 192, 114, 0.72)";
+    ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("G1462  ·  KALEIDO HELIOSTAT", 26, 22);
     ctx.restore();
   }
 

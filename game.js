@@ -67,18 +67,19 @@
       angle: -Math.PI / 2,
       targetAngle: -Math.PI / 2
     },
+    level: {
+      number: 1,
+      name: "GUIDED STARTER",
+      goalHint: "Rotate or drag shards to illuminate the moving collector",
+      safeFloor: true
+    },
     shards: [
-      { x: 640, y: 153, angle: Math.PI / 4, targetAngle: Math.PI / 4, halfLen: 26, hit: false },
-      { x: 820, y: 256, angle: -Math.PI / 6, targetAngle: -Math.PI / 6, halfLen: 26, hit: false },
-      { x: 820, y: 464, angle: Math.PI / 3, targetAngle: Math.PI / 3, halfLen: 26, hit: false },
-      { x: 640, y: 567, angle: -Math.PI / 4, targetAngle: -Math.PI / 4, halfLen: 26, hit: false },
-      { x: 460, y: 464, angle: Math.PI / 6, targetAngle: Math.PI / 6, halfLen: 26, hit: false },
-      { x: 460, y: 256, angle: -Math.PI / 3, targetAngle: -Math.PI / 3, halfLen: 26, hit: false }
+      { x: 640, y: 170, angle: Math.PI / 4, targetAngle: Math.PI / 4, halfLen: 28, hit: false },
+      { x: 810, y: 360, angle: Math.PI / 2, targetAngle: Math.PI / 2, halfLen: 28, hit: false },
+      { x: 470, y: 360, angle: Math.PI / 2, targetAngle: Math.PI / 2, halfLen: 28, hit: false }
     ],
     collectors: [
-      { id: "A", angle: -Math.PI / 2, speed: 0.14, trackRadius: 290, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#8ee2ff" },
-      { id: "B", angle: Math.PI / 6, speed: -0.11, trackRadius: 262, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#ffd27a" },
-      { id: "C", angle: (5 * Math.PI) / 6, speed: 0.09, trackRadius: 234, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#9ef5c2" }
+      { id: "A", angle: -Math.PI / 2, speed: 0.07, trackRadius: 290, radius: 18, charge: 0, illuminationTime: 0, goalTime: 8, hit: false, state: "unlit", color: "#8ee2ff" }
     ],
     dayProgress: 0,
     dayComplete: false,
@@ -101,8 +102,7 @@
     beamParticles: [],
     symmetryAxes: [
       { angle: -Math.PI / 2, misalign: 0, label: "ALIGNED", color: "rgba(227, 192, 114, 0.34)" },
-      { angle: -Math.PI / 2 + Math.PI / 3, misalign: 0.21, label: "+12°", color: "rgba(255, 116, 108, 0.52)" },
-      { angle: -Math.PI / 2 + (2 * Math.PI) / 3, misalign: -0.26, label: "-15°", color: "rgba(198, 128, 255, 0.52)" }
+      { angle: 0, misalign: 0, label: "ALIGNED", color: "rgba(142, 226, 255, 0.24)" }
     ],
     nodes: Array.from({ length: CONFIG.symmetry }, (_, i) => ({
       index: i,
@@ -1074,7 +1074,7 @@
         p.y = prevY;
         p.vx *= 0.25;
         p.vy *= 0.25;
-      } else if (tile.state === "intact") {
+      } else if (tile.state === "intact" && !state.level.safeFloor) {
         tile.state = "crumbling";
         tile.crumbleTimer = 0;
       }
@@ -1888,6 +1888,12 @@
     ctx.fillStyle = "rgba(227, 192, 114, 0.72)";
     ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
     ctx.fillText("G1462  ·  KALEIDO HELIOSTAT", 26, 22);
+    ctx.fillStyle = "rgba(142, 226, 255, 0.78)";
+    ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(`LEVEL ${state.level.number}  ·  ${state.level.name}`, 26, 40);
+    ctx.fillStyle = "rgba(190, 206, 232, 0.62)";
+    ctx.font = "400 11px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(state.level.goalHint, 26, 56);
 
     // All-day illumination HUD (top-right)
     const panelW = 216;
@@ -1937,9 +1943,11 @@
     }
 
     // Individual collector status pills
-    const pillW = (barW - 8) / 3;
+    const pillCount = state.collectors.length;
+    const pillGap = 4;
+    const pillW = (barW - pillGap * (pillCount - 1)) / pillCount;
     state.collectors.forEach((col, i) => {
-      const px = barX + i * (pillW + 4);
+      const px = barX + i * (pillW + pillGap);
       const py = panelY + 42;
       const pct = Math.round((col.illuminationTime / col.goalTime) * 100);
       ctx.fillStyle = col.hit ? "rgba(255, 255, 255, 0.1)" : "rgba(255, 255, 255, 0.04)";

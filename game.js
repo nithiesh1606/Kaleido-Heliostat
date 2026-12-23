@@ -277,7 +277,7 @@
         state.level = {
           number: 2,
           name: "SHATTERED PRISM",
-          goalHint: "Lane I → A: 1 bounce · Lane II → B: 2 bounces · compensate +12° / −15° axes",
+          goalHint: "Collectors orbit faster · axes drift ±2° · floor tiles collapse in 2s",
           safeFloor: false
         };
         state.tutorial.done = true;
@@ -290,8 +290,8 @@
           { x: 460, y: 256, angle: -Math.PI / 3, targetAngle: -Math.PI / 3, halfLen: 26, hit: false }
         ];
         state.collectors = [
-          { id: "A", angle: -Math.PI / 2, speed: 0.16, trackRadius: 290, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#8ee2ff" },
-          { id: "B", angle: Math.PI / 2, speed: -0.13, trackRadius: 248, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#ffd27a" }
+          { id: "A", angle: -1.42, speed: 0.23, trackRadius: 290, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#8ee2ff" },
+          { id: "B", angle: 1.78, speed: -0.2, trackRadius: 248, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#ffd27a" }
         ];
         state.symmetryAxes = [
           { angle: -Math.PI / 2, misalign: 0, label: "ALIGNED", color: "rgba(227, 192, 114, 0.34)" },
@@ -1506,12 +1506,17 @@
 
           // Check if the shard lies on a misaligned symmetry axis
           const shardAngle = Math.atan2(shard.y - cy, shard.x - cx);
-          for (const axis of state.symmetryAxes) {
+          for (let axisIndex = 0; axisIndex < state.symmetryAxes.length; axisIndex++) {
+            const axis = state.symmetryAxes[axisIndex];
             if (Math.abs(axis.misalign) < 0.001) continue;
             const dA = Math.abs(Math.sin(shardAngle - axis.angle));
             if (dA < Math.sin(0.32)) {
-              const cosM = Math.cos(axis.misalign);
-              const sinM = Math.sin(axis.misalign);
+              const drift = state.level.number === 2
+                ? Math.sin(state.time * 1.1 + axisIndex * 1.4) * (2 * Math.PI / 180)
+                : 0;
+              const misalignment = axis.misalign + drift;
+              const cosM = Math.cos(misalignment);
+              const sinM = Math.sin(misalignment);
               const nx = rdx * cosM - rdy * sinM;
               const ny = rdx * sinM + rdy * cosM;
               rdx = nx;
@@ -1994,7 +1999,7 @@
         col.charge = Math.max(0, col.charge - dt * 0.12);
         if (!state.dayComplete && col.illuminationTime > 0) {
           // Penalty: tighter decay rate in Level 2
-          const decayRate = state.level.number === 2 ? 0.38 : 0.22;
+          const decayRate = state.level.number === 2 ? 0.65 : 0.22;
           col.illuminationTime = Math.max(0, col.illuminationTime - dt * decayRate);
           anyLosing = true;
         }

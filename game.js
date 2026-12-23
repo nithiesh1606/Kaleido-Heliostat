@@ -56,12 +56,32 @@
       y: 0,
       inside: false,
       hoveredNode: -1,
-      hoveredCenter: false
+      hoveredShard: -1,
+      hoveredCenter: false,
+      draggingShard: -1,
+      dragOffsetX: 0,
+      dragOffsetY: 0,
+      dragMoved: false
     },
     heliostat: {
       angle: -Math.PI / 2,
       targetAngle: -Math.PI / 2
     },
+    shards: [
+      { x: 640, y: 153, angle: Math.PI / 4, targetAngle: Math.PI / 4, halfLen: 26, hit: false },
+      { x: 820, y: 256, angle: -Math.PI / 6, targetAngle: -Math.PI / 6, halfLen: 26, hit: false },
+      { x: 820, y: 464, angle: Math.PI / 3, targetAngle: Math.PI / 3, halfLen: 26, hit: false },
+      { x: 640, y: 567, angle: -Math.PI / 4, targetAngle: -Math.PI / 4, halfLen: 26, hit: false },
+      { x: 460, y: 464, angle: Math.PI / 6, targetAngle: Math.PI / 6, halfLen: 26, hit: false },
+      { x: 460, y: 256, angle: -Math.PI / 3, targetAngle: -Math.PI / 3, halfLen: 26, hit: false }
+    ],
+    collectors: [
+      { angle: -Math.PI / 2, speed: 0.12, radius: 17, charge: 0, hit: false, color: "#8ee2ff" },
+      { angle: Math.PI / 6, speed: -0.09, radius: 17, charge: 0, hit: false, color: "#ffd27a" },
+      { angle: (5 * Math.PI) / 6, speed: 0.08, radius: 17, charge: 0, hit: false, color: "#9ef5c2" }
+    ],
+    beamSegments: [],
+    beamHits: [],
     nodes: Array.from({ length: CONFIG.symmetry }, (_, i) => ({
       index: i,
       angle: i * ((Math.PI * 2) / CONFIG.symmetry) - Math.PI / 2,
@@ -121,9 +141,22 @@
     const distCenter = Math.hypot(px - cx, py - cy);
     state.pointer.hoveredCenter = distCenter <= CONFIG.radii.heliostatBezel;
 
+    // Check reflective shards (top priority outside center)
+    let hitShard = -1;
+    if (!state.pointer.hoveredCenter) {
+      for (let i = state.shards.length - 1; i >= 0; i--) {
+        const s = state.shards[i];
+        if (Math.hypot(px - s.x, py - s.y) <= s.halfLen + 8) {
+          hitShard = i;
+          break;
+        }
+      }
+    }
+    state.pointer.hoveredShard = hitShard;
+
     // Check 12 perimeter sockets
     let hitNode = -1;
-    if (!state.pointer.hoveredCenter) {
+    if (!state.pointer.hoveredCenter && hitShard === -1) {
       for (let i = 0; i < state.nodes.length; i++) {
         const pos = getNodePosition(i);
         if (Math.hypot(px - pos.x, py - pos.y) <= 22) {
@@ -133,20 +166,37 @@
       }
     }
     state.pointer.hoveredNode = hitNode;
-    canvas.style.cursor = (state.pointer.hoveredCenter || hitNode !== -1) ? "pointer" : "default";
+
+    if (state.pointer.draggingShard !== -1) {
+      canvas.style.cursor = "grabbing";
+    } else if (hitShard !== -1) {
+      canvas.style.cursor = "grab";
+    } else if (state.pointer.hoveredCenter || hitNode !== -1) {
+      canvas.style.cursor = "pointer";
+    } else {
+      canvas.style.cursor = "default";
+    }
   }
 
   function spawnRipple(x, y, color) {
     state.ripples.push({ x, y, radius: 10, maxRadius: 48, alpha: 0.9, color });
   }
 
-  function handleCanvasClick() {
+  function handleCanvasClick(button = 0) {
     const cx = CONFIG.logicalWidth * 0.5;
     const cy = CONFIG.logicalHeight * 0.5;
+    const dir = button === 2 ? -1 : 1;
 
     if (state.pointer.hoveredCenter) {
-      state.heliostat.targetAngle += Math.PI / 6; // 30 deg step
+      state.heliostat.targetAngle += dir * (Math.PI / 6); // 30 deg step
       spawnRipple(cx, cy, CONFIG.palette.brassLight);
+      return;
+    }
+
+    if (state.pointer.hoveredShard !== -1) {
+      const shard = state.shards[state.pointer.hoveredShard];
+      shard.targetAngle += dir * (Math.PI / 12); // 15 deg step
+      spawnRipple(shard.x, shard.y, "#ffd27a");
       return;
     }
 
@@ -156,7 +206,7 @@
       if (!node.active) {
         node.active = true;
       } else {
-        node.targetMirrorAngle += Math.PI / 6; // 30 deg rotation
+        node.targetMirrorAngle += dir * (Math.PI / 6); // 30 deg rotation
       }
       spawnRipple(pos.x, pos.y, "#8ee2ff");
     }
@@ -182,7 +232,12 @@
     window.addEventListener("blur", () => {
       state.keys.clear();
       state.pointer.inside = false;
+      state.pointer.draggingShard = -1;
       updateHoverState();
+    });
+
+    canvas.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
     });
 
     canvas.addEventListener("mousemove", (e) => {
@@ -190,23 +245,90 @@
       state.pointer.x = pos.x;
       state.pointer.y = pos.y;
       state.pointer.inside = true;
+
+      if (state.pointer.draggingShard !== -1) {
+        const s = state.shards[state.pointer.draggingShard];
+        const cx = CONFIG.logicalWidth * 0.5;
+        const cy = CONFIG.logicalHeight * 0.5;
+        let nx = pos.x + state.pointer.dragOffsetX;
+        let ny = pos.y + state.pointer.dragOffsetY;
+
+        const dx = nx - cx;
+        const dy = ny - cy;
+        const dist = Math.hypot(dx, dy) || 0.0001;
+        const minR = CONFIG.radii.heliostatBezel + 32;
+        const maxR = CONFIG.radii.windowInnerRim - 34;
+
+        if (dist < minR) {
+          nx = cx + (dx / dist) * minR;
+          ny = cy + (dy / dist) * minR;
+        } else if (dist > maxR) {
+          nx = cx + (dx / dist) * maxR;
+          ny = cy + (dy / dist) * maxR;
+        }
+
+        if (Math.hypot(nx - s.x, ny - s.y) > 3) {
+          state.pointer.dragMoved = true;
+        }
+        s.x = nx;
+        s.y = ny;
+      }
+
       updateHoverState();
     });
 
     canvas.addEventListener("mouseleave", () => {
       state.pointer.inside = false;
+      state.pointer.draggingShard = -1;
       updateHoverState();
     });
 
     canvas.addEventListener("mousedown", (e) => {
-      if (e.button !== 0) return;
       const pos = getCanvasCoords(e);
       state.pointer.x = pos.x;
       state.pointer.y = pos.y;
       state.pointer.inside = true;
       updateHoverState();
-      handleCanvasClick();
+
+      if (e.button === 0 && state.pointer.hoveredShard !== -1) {
+        const s = state.shards[state.pointer.hoveredShard];
+        state.pointer.draggingShard = state.pointer.hoveredShard;
+        state.pointer.dragOffsetX = s.x - pos.x;
+        state.pointer.dragOffsetY = s.y - pos.y;
+        state.pointer.dragMoved = false;
+        canvas.style.cursor = "grabbing";
+        return;
+      }
+
+      if (e.button === 0 || e.button === 2) {
+        handleCanvasClick(e.button);
+      }
     });
+
+    window.addEventListener("mouseup", (e) => {
+      if (state.pointer.draggingShard !== -1) {
+        const idx = state.pointer.draggingShard;
+        const moved = state.pointer.dragMoved;
+        state.pointer.draggingShard = -1;
+        if (!moved && e.button === 0) {
+          const s = state.shards[idx];
+          s.targetAngle += Math.PI / 12; // 15 deg click-to-rotate
+          spawnRipple(s.x, s.y, "#ffd27a");
+        }
+        updateHoverState();
+      }
+    });
+
+    canvas.addEventListener("wheel", (e) => {
+      if (state.pointer.hoveredShard !== -1) {
+        e.preventDefault();
+        const s = state.shards[state.pointer.hoveredShard];
+        s.targetAngle += (e.deltaY > 0 ? 1 : -1) * (Math.PI / 12);
+      } else if (state.pointer.hoveredCenter) {
+        e.preventDefault();
+        state.heliostat.targetAngle += (e.deltaY > 0 ? 1 : -1) * (Math.PI / 12);
+      }
+    }, { passive: false });
   }
 
   function initMotes() {
@@ -974,14 +1096,330 @@
     }
   }
 
+  function raySegmentIntersect(ox, oy, dx, dy, x1, y1, x2, y2) {
+    const sx = x2 - x1;
+    const sy = y2 - y1;
+    const denom = dx * sy - dy * sx;
+    if (Math.abs(denom) < 1e-6) return null;
+    const qpx = x1 - ox;
+    const qpy = y1 - oy;
+    const t = (qpx * sy - qpy * sx) / denom;
+    const u = (qpx * dy - qpy * dx) / denom;
+    if (t > 1.5 && u >= 0 && u <= 1) {
+      return { t, x: ox + dx * t, y: oy + dy * t };
+    }
+    return null;
+  }
+
+  function rayCircleIntersect(ox, oy, dx, dy, cx, cy, r) {
+    const fx = ox - cx;
+    const fy = oy - cy;
+    const b = 2 * (fx * dx + fy * dy);
+    const c = fx * fx + fy * fy - r * r;
+    const disc = b * b - 4 * c;
+    if (disc < 0) return null;
+    const sqrtDisc = Math.sqrt(disc);
+    const t1 = (-b - sqrtDisc) * 0.5;
+    const t2 = (-b + sqrtDisc) * 0.5;
+    if (t1 > 1.5) return { t: t1, x: ox + dx * t1, y: oy + dy * t1 };
+    if (t2 > 1.5) return { t: t2, x: ox + dx * t2, y: oy + dy * t2 };
+    return null;
+  }
+
+  function getCollectorPos(col) {
+    const cx = CONFIG.logicalWidth * 0.5;
+    const cy = CONFIG.logicalHeight * 0.5;
+    const r = CONFIG.radii.windowInnerRim - 18;
+    return {
+      x: cx + Math.cos(col.angle) * r,
+      y: cy + Math.sin(col.angle) * r
+    };
+  }
+
+  function traceLightBeam() {
+    const cx = CONFIG.logicalWidth * 0.5;
+    const cy = CONFIG.logicalHeight * 0.5;
+    const maxBounces = 10;
+
+    state.beamSegments = [];
+    state.beamHits = [];
+    for (const s of state.shards) s.hit = false;
+    for (const c of state.collectors) c.hit = false;
+
+    let dx = Math.cos(state.heliostat.angle);
+    let dy = Math.sin(state.heliostat.angle);
+    let ox = cx + dx * (CONFIG.radii.heliostatCore + 2);
+    let oy = cy + dy * (CONFIG.radii.heliostatCore + 2);
+    let lastShard = -1;
+
+    for (let b = 0; b < maxBounces; b++) {
+      let bestT = Infinity;
+      let hitPoint = null;
+      let hitType = "rim";
+      let hitIndex = -1;
+      let normal = { x: 0, y: 0 };
+
+      // Intersect outer rose window rim
+      const rimHit = rayCircleIntersect(ox, oy, dx, dy, cx, cy, CONFIG.radii.windowInnerRim);
+      if (rimHit && rimHit.t < bestT) {
+        bestT = rimHit.t;
+        hitPoint = rimHit;
+        hitType = "rim";
+      }
+
+      // Intersect reflective shards
+      for (let i = 0; i < state.shards.length; i++) {
+        if (i === lastShard) continue;
+        const s = state.shards[i];
+        const ux = Math.cos(s.angle);
+        const uy = Math.sin(s.angle);
+        const hit = raySegmentIntersect(
+          ox, oy, dx, dy,
+          s.x - ux * s.halfLen, s.y - uy * s.halfLen,
+          s.x + ux * s.halfLen, s.y + uy * s.halfLen
+        );
+        if (hit && hit.t < bestT) {
+          bestT = hit.t;
+          hitPoint = hit;
+          hitType = "shard";
+          hitIndex = i;
+          // Mirror normal perpendicular to segment
+          let nx = -uy;
+          let ny = ux;
+          if (dx * nx + dy * ny > 0) {
+            nx = -nx;
+            ny = -ny;
+          }
+          normal = { x: nx, y: ny };
+        }
+      }
+
+      // Intersect moving collectors
+      for (let i = 0; i < state.collectors.length; i++) {
+        const col = state.collectors[i];
+        const pos = getCollectorPos(col);
+        const hit = rayCircleIntersect(ox, oy, dx, dy, pos.x, pos.y, col.radius + 4);
+        if (hit && hit.t < bestT) {
+          bestT = hit.t;
+          hitPoint = hit;
+          hitType = "collector";
+          hitIndex = i;
+        }
+      }
+
+      if (!hitPoint) break;
+
+      state.beamSegments.push({ x1: ox, y1: oy, x2: hitPoint.x, y2: hitPoint.y });
+      state.beamHits.push({ x: hitPoint.x, y: hitPoint.y, type: hitType });
+
+      if (hitType === "shard") {
+        state.shards[hitIndex].hit = true;
+        const dot = dx * normal.x + dy * normal.y;
+        dx = dx - 2 * dot * normal.x;
+        dy = dy - 2 * dot * normal.y;
+        ox = hitPoint.x;
+        oy = hitPoint.y;
+        lastShard = hitIndex;
+      } else if (hitType === "collector") {
+        state.collectors[hitIndex].hit = true;
+        break;
+      } else {
+        break;
+      }
+    }
+  }
+
+  function drawBeams() {
+    if (state.beamSegments.length === 0) return;
+
+    ctx.save();
+    ctx.lineCap = "round";
+
+    // Outer golden aura
+    ctx.strokeStyle = "rgba(255, 208, 112, 0.22)";
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    for (const seg of state.beamSegments) {
+      ctx.moveTo(seg.x1, seg.y1);
+      ctx.lineTo(seg.x2, seg.y2);
+    }
+    ctx.stroke();
+
+    // Mid warm glow
+    ctx.strokeStyle = "rgba(255, 224, 148, 0.55)";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    for (const seg of state.beamSegments) {
+      ctx.moveTo(seg.x1, seg.y1);
+      ctx.lineTo(seg.x2, seg.y2);
+    }
+    ctx.stroke();
+
+    // Crisp bright core
+    ctx.strokeStyle = "rgba(255, 252, 236, 0.95)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (const seg of state.beamSegments) {
+      ctx.moveTo(seg.x1, seg.y1);
+      ctx.lineTo(seg.x2, seg.y2);
+    }
+    ctx.stroke();
+
+    // Bounce / impact sparks
+    for (const hit of state.beamHits) {
+      const r = hit.type === "collector" ? 18 : 10;
+      const g = ctx.createRadialGradient(hit.x, hit.y, 1, hit.x, hit.y, r);
+      g.addColorStop(0, "rgba(255, 252, 232, 0.95)");
+      g.addColorStop(0.4, "rgba(255, 206, 108, 0.55)");
+      g.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(hit.x, hit.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  function drawShards() {
+    for (let i = 0; i < state.shards.length; i++) {
+      const s = state.shards[i];
+      const hovered = state.pointer.hoveredShard === i || state.pointer.draggingShard === i;
+
+      ctx.save();
+      ctx.translate(s.x, s.y);
+
+      if (hovered) {
+        ctx.strokeStyle = "rgba(255, 210, 122, 0.72)";
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(0, 0, s.halfLen + 7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      if (s.hit) {
+        const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, s.halfLen + 10);
+        glow.addColorStop(0, "rgba(255, 232, 168, 0.45)");
+        glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(0, 0, s.halfLen + 10, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.rotate(s.angle);
+
+      // Brass backing bar
+      ctx.fillStyle = CONFIG.palette.brassDark;
+      ctx.strokeStyle = CONFIG.palette.leadDark;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-s.halfLen, -5, s.halfLen * 2, 10, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // Reflective crystal glass blade
+      ctx.fillStyle = s.hit ? "#fff4d0" : "#9ad6ff";
+      ctx.beginPath();
+      ctx.roundRect(-s.halfLen + 3, -2.5, (s.halfLen - 3) * 2, 5, 2);
+      ctx.fill();
+
+      // Center pivot gem
+      ctx.fillStyle = CONFIG.palette.brassLight;
+      ctx.beginPath();
+      ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = CONFIG.palette.leadDark;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  }
+
+  function drawCollectors(time) {
+    for (const col of state.collectors) {
+      const pos = getCollectorPos(col);
+      const pulse = 0.5 + 0.5 * Math.sin(time * 3.2);
+
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+
+      // Outer halo when charged or hit
+      if (col.hit || col.charge > 0.05) {
+        const g = ctx.createRadialGradient(0, 0, 6, 0, 0, col.radius + 18);
+        g.addColorStop(0, col.hit ? "rgba(255, 248, 210, 0.72)" : "rgba(142, 226, 255, 0.35)");
+        g.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, col.radius + 18, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Brass socket housing
+      ctx.fillStyle = "#0e1322";
+      ctx.strokeStyle = col.charge >= 0.99 ? "#fff2c2" : CONFIG.palette.brassMid;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, col.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner crystal rune
+      ctx.fillStyle = col.color;
+      ctx.globalAlpha = col.hit ? 0.95 : 0.35 + pulse * 0.15 + col.charge * 0.45;
+      ctx.beginPath();
+      ctx.moveTo(0, -col.radius * 0.56);
+      ctx.lineTo(col.radius * 0.56, 0);
+      ctx.lineTo(0, col.radius * 0.56);
+      ctx.lineTo(-col.radius * 0.56, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      // Radial charge progress arc
+      if (col.charge > 0.01) {
+        ctx.strokeStyle = col.charge >= 0.99 ? "#fff2c2" : col.color;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, col.radius + 5, -Math.PI / 2, -Math.PI / 2 + col.charge * Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+  }
+
   function update(dt) {
     state.time += dt;
     updatePlayer(dt);
 
-    // Smoothly interpolate heliostat & node rotations
+    // Smoothly interpolate heliostat, nodes, and shard rotations
     state.heliostat.angle += (state.heliostat.targetAngle - state.heliostat.angle) * Math.min(1, dt * 10);
     for (const node of state.nodes) {
       node.mirrorAngle += (node.targetMirrorAngle - node.mirrorAngle) * Math.min(1, dt * 12);
+    }
+    for (const shard of state.shards) {
+      shard.angle += (shard.targetAngle - shard.angle) * Math.min(1, dt * 14);
+    }
+
+    // Move orbiting collectors
+    for (const col of state.collectors) {
+      col.angle += col.speed * dt;
+    }
+
+    // Trace real-time light beam reflections
+    traceLightBeam();
+
+    // Update collector charges
+    for (const col of state.collectors) {
+      if (col.hit) {
+        col.charge = Math.min(1, col.charge + dt * 0.9);
+      } else {
+        col.charge = Math.max(0, col.charge - dt * 0.12);
+      }
     }
 
     // Update click ripples
@@ -1016,6 +1454,15 @@
 
     // Interactive heliostat perimeter nodes
     drawInteractiveNodes();
+
+    // Real-time reflected light beam
+    drawBeams();
+
+    // Orbiting stained-glass collectors
+    drawCollectors(state.time);
+
+    // Adjustable reflective symmetry shards
+    drawShards();
 
     // Central heliostat mechanism
     drawHeliostat(cx, cy, state.time);
@@ -1068,11 +1515,19 @@
     ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
     ctx.fillText("G1462  ·  KALEIDO HELIOSTAT", 26, 22);
 
+    const chargedCount = state.collectors.filter((c) => c.charge >= 0.99).length;
+    ctx.textAlign = "right";
+    ctx.fillStyle = chargedCount === state.collectors.length
+      ? "rgba(255, 240, 178, 0.95)"
+      : "rgba(182, 214, 244, 0.78)";
+    ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(`COLLECTORS: ${chargedCount} / ${state.collectors.length}`, w - 26, 22);
+
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
-    ctx.fillStyle = "rgba(182, 198, 228, 0.52)";
+    ctx.fillStyle = "rgba(182, 198, 228, 0.56)";
     ctx.font = "500 12px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText("WASD / Arrows to Move  ·  Click Heliostat or Nodes to Rotate", cx, h - 18);
+    ctx.fillText("WASD/Arrows: Move  ·  Drag Shards: Reposition  ·  Click / Wheel: Rotate", cx, h - 18);
     ctx.restore();
   }
 

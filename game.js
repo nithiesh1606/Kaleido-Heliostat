@@ -76,10 +76,13 @@
       { x: 460, y: 256, angle: -Math.PI / 3, targetAngle: -Math.PI / 3, halfLen: 26, hit: false }
     ],
     collectors: [
-      { angle: -Math.PI / 2, speed: 0.14, trackRadius: 290, radius: 17, charge: 0, hit: false, state: "unlit", color: "#8ee2ff" },
-      { angle: Math.PI / 6, speed: -0.11, trackRadius: 262, radius: 17, charge: 0, hit: false, state: "unlit", color: "#ffd27a" },
-      { angle: (5 * Math.PI) / 6, speed: 0.09, trackRadius: 234, radius: 17, charge: 0, hit: false, state: "unlit", color: "#9ef5c2" }
+      { id: "A", angle: -Math.PI / 2, speed: 0.14, trackRadius: 290, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#8ee2ff" },
+      { id: "B", angle: Math.PI / 6, speed: -0.11, trackRadius: 262, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#ffd27a" },
+      { id: "C", angle: (5 * Math.PI) / 6, speed: 0.09, trackRadius: 234, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#9ef5c2" }
     ],
+    dayProgress: 0,
+    dayComplete: false,
+    losingLight: false,
     beamSegments: [],
     beamHits: [],
     beamParticles: [],
@@ -228,6 +231,17 @@
       if (moveKeys.has(e.code)) {
         e.preventDefault();
         state.keys.add(e.code);
+      }
+      if (e.code === "KeyR") {
+        for (const col of state.collectors) {
+          col.charge = 0;
+          col.illuminationTime = 0;
+          col.state = "unlit";
+        }
+        state.dayProgress = 0;
+        state.dayComplete = false;
+        state.losingLight = false;
+        spawnRipple(CONFIG.logicalWidth * 0.5, CONFIG.logicalHeight * 0.5, CONFIG.palette.brassLight);
       }
     });
 
@@ -1604,13 +1618,23 @@
     traceLightBeam();
     updateBeamParticles(dt);
 
-    // Update collector charges & illumination states
+    // Update collector charges, illumination timers & shared all-day progress
+    let totalProgress = 0;
+    let anyLosing = false;
     for (const col of state.collectors) {
       const prevState = col.state;
       if (col.hit) {
         col.charge = Math.min(1, col.charge + dt * 0.9);
+        if (!state.dayComplete) {
+          col.illuminationTime = Math.min(col.goalTime, col.illuminationTime + dt);
+        }
       } else {
         col.charge = Math.max(0, col.charge - dt * 0.12);
+        if (!state.dayComplete && col.illuminationTime > 0) {
+          // Penalty: losing illumination slowly drains accrued day time
+          col.illuminationTime = Math.max(0, col.illuminationTime - dt * 0.22);
+          anyLosing = true;
+        }
       }
 
       if (col.charge >= 0.99) {
@@ -1626,6 +1650,15 @@
         spawnRipple(pos.x, pos.y, "#fff2c2");
         spawnBeamParticles(pos.x, pos.y, "collector", 8);
       }
+
+      totalProgress += col.illuminationTime / col.goalTime;
+    }
+
+    state.dayProgress = Math.min(1, totalProgress / state.collectors.length);
+    state.losingLight = anyLosing && !state.dayComplete;
+    if (state.dayProgress >= 1 && !state.dayComplete) {
+      state.dayComplete = true;
+      spawnRipple(CONFIG.logicalWidth * 0.5, CONFIG.logicalHeight * 0.5, "#fff2c2");
     }
 
     // Update click ripples
@@ -1727,19 +1760,95 @@
     ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
     ctx.fillText("G1462  ·  KALEIDO HELIOSTAT", 26, 22);
 
-    const chargedCount = state.collectors.filter((c) => c.state === "illuminated").length;
+    // All-day illumination HUD (top-right)
+    const panelW = 216;
+    const panelX = w - panelW - 22;
+    const panelY = 18;
+
+    ctx.fillStyle = "rgba(8, 11, 20, 0.78)";
+    ctx.strokeStyle = state.dayComplete
+      ? "rgba(255, 240, 178, 0.72)"
+      : state.losingLight
+        ? "rgba(255, 116, 108, 0.55)"
+        : "rgba(181, 139, 61, 0.42)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(panelX, panelY, panelW, 74, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "rgba(227, 192, 114, 0.88)";
+    ctx.font = "600 10px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("ALL-DAY ILLUMINATION", panelX + 10, panelY + 9);
+
     ctx.textAlign = "right";
-    ctx.fillStyle = chargedCount === state.collectors.length
-      ? "rgba(255, 240, 178, 0.95)"
-      : "rgba(182, 214, 244, 0.78)";
-    ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText(`ILLUMINATED: ${chargedCount} / ${state.collectors.length}`, w - 26, 22);
+    ctx.fillStyle = state.dayComplete ? "#fff4c8" : state.losingLight ? "#ff9b94" : "#d8e6f8";
+    ctx.fillText(`${Math.round(state.dayProgress * 100)}%`, panelX + panelW - 10, panelY + 9);
+
+    // Shared progress bar
+    const barX = panelX + 10;
+    const barY = panelY + 26;
+    const barW = panelW - 20;
+    ctx.fillStyle = "rgba(255, 255, 255, 0.1)";
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, barW, 8, 4);
+    ctx.fill();
+
+    if (state.dayProgress > 0.002) {
+      const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+      grad.addColorStop(0, "#8ee2ff");
+      grad.addColorStop(0.5, "#ffd27a");
+      grad.addColorStop(1, "#9ef5c2");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.roundRect(barX, barY, Math.max(6, barW * state.dayProgress), 8, 4);
+      ctx.fill();
+    }
+
+    // Individual collector status pills
+    const pillW = (barW - 8) / 3;
+    state.collectors.forEach((col, i) => {
+      const px = barX + i * (pillW + 4);
+      const py = panelY + 42;
+      const pct = Math.round((col.illuminationTime / col.goalTime) * 100);
+      ctx.fillStyle = col.hit ? "rgba(255, 255, 255, 0.1)" : "rgba(255, 255, 255, 0.04)";
+      ctx.strokeStyle = col.state === "illuminated" ? "#fff2c2" : col.color;
+      ctx.globalAlpha = col.hit || col.illuminationTime > 0 ? 0.92 : 0.45;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(px, py, pillW, 22, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = col.color;
+      ctx.beginPath();
+      ctx.arc(px + 9, py + 11, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#e8f0fc";
+      ctx.font = "600 10px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText(`${pct}%`, px + pillW - 6, py + 11);
+      ctx.globalAlpha = 1;
+    });
+
+    // Completion banner
+    if (state.dayComplete) {
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillStyle = "rgba(255, 242, 194, 0.95)";
+      ctx.font = "600 14px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText("ALL-DAY ILLUMINATION ACHIEVED  ·  Press R to Reset", cx, 22);
+    }
 
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
     ctx.fillStyle = "rgba(182, 198, 228, 0.56)";
     ctx.font = "500 12px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText("WASD/Arrows: Move  ·  Drag Shards: Reposition  ·  Click / Wheel: Rotate", cx, h - 18);
+    ctx.fillText("WASD/Arrows: Move  ·  Drag Shards: Reposition  ·  Click / Wheel: Rotate  ·  R: Reset", cx, h - 18);
     ctx.restore();
   }
 

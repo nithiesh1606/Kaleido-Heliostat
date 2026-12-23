@@ -76,9 +76,9 @@
       { x: 460, y: 256, angle: -Math.PI / 3, targetAngle: -Math.PI / 3, halfLen: 26, hit: false }
     ],
     collectors: [
-      { angle: -Math.PI / 2, speed: 0.12, radius: 17, charge: 0, hit: false, color: "#8ee2ff" },
-      { angle: Math.PI / 6, speed: -0.09, radius: 17, charge: 0, hit: false, color: "#ffd27a" },
-      { angle: (5 * Math.PI) / 6, speed: 0.08, radius: 17, charge: 0, hit: false, color: "#9ef5c2" }
+      { angle: -Math.PI / 2, speed: 0.14, trackRadius: 290, radius: 17, charge: 0, hit: false, state: "unlit", color: "#8ee2ff" },
+      { angle: Math.PI / 6, speed: -0.11, trackRadius: 262, radius: 17, charge: 0, hit: false, state: "unlit", color: "#ffd27a" },
+      { angle: (5 * Math.PI) / 6, speed: 0.09, trackRadius: 234, radius: 17, charge: 0, hit: false, state: "unlit", color: "#9ef5c2" }
     ],
     beamSegments: [],
     beamHits: [],
@@ -1135,11 +1135,29 @@
   function getCollectorPos(col) {
     const cx = CONFIG.logicalWidth * 0.5;
     const cy = CONFIG.logicalHeight * 0.5;
-    const r = CONFIG.radii.windowInnerRim - 18;
+    const r = col.trackRadius || (CONFIG.radii.windowInnerRim - 18);
     return {
       x: cx + Math.cos(col.angle) * r,
       y: cy + Math.sin(col.angle) * r
     };
+  }
+
+  function drawCollectorTracks() {
+    const cx = CONFIG.logicalWidth * 0.5;
+    const cy = CONFIG.logicalHeight * 0.5;
+
+    ctx.save();
+    for (const col of state.collectors) {
+      const r = col.trackRadius || (CONFIG.radii.windowInnerRim - 18);
+      ctx.strokeStyle = "rgba(180, 204, 236, 0.16)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 8]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
   }
 
   function traceLightBeam() {
@@ -1501,45 +1519,59 @@
     for (const col of state.collectors) {
       const pos = getCollectorPos(col);
       const pulse = 0.5 + 0.5 * Math.sin(time * 3.2);
+      const isIlluminated = col.state === "illuminated";
+      const isCharging = col.state === "charging";
 
       ctx.save();
       ctx.translate(pos.x, pos.y);
 
-      // Outer halo when charged or hit
-      if (col.hit || col.charge > 0.05) {
-        const g = ctx.createRadialGradient(0, 0, 6, 0, 0, col.radius + 18);
-        g.addColorStop(0, col.hit ? "rgba(255, 248, 210, 0.72)" : "rgba(142, 226, 255, 0.35)");
+      // Outer halo when charging or illuminated
+      if (isIlluminated || isCharging || col.charge > 0.05) {
+        const haloR = isIlluminated ? col.radius + 24 : col.radius + 16;
+        const g = ctx.createRadialGradient(0, 0, 5, 0, 0, haloR);
+        g.addColorStop(
+          0,
+          isIlluminated
+            ? "rgba(255, 248, 208, 0.85)"
+            : isCharging
+              ? "rgba(142, 226, 255, 0.55)"
+              : "rgba(142, 226, 255, 0.25)"
+        );
         g.addColorStop(1, "rgba(0, 0, 0, 0)");
         ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.arc(0, 0, col.radius + 18, 0, Math.PI * 2);
+        ctx.arc(0, 0, haloR, 0, Math.PI * 2);
         ctx.fill();
       }
 
       // Brass socket housing
-      ctx.fillStyle = "#0e1322";
-      ctx.strokeStyle = col.charge >= 0.99 ? "#fff2c2" : CONFIG.palette.brassMid;
-      ctx.lineWidth = 2.6;
+      ctx.fillStyle = isIlluminated ? "#1d2438" : "#0e1322";
+      ctx.strokeStyle = isIlluminated
+        ? "#fff2c2"
+        : isCharging
+          ? col.color
+          : CONFIG.palette.brassMid;
+      ctx.lineWidth = isIlluminated ? 3 : 2.4;
       ctx.beginPath();
       ctx.arc(0, 0, col.radius, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
       // Inner crystal rune
-      ctx.fillStyle = col.color;
-      ctx.globalAlpha = col.hit ? 0.95 : 0.35 + pulse * 0.15 + col.charge * 0.45;
+      ctx.fillStyle = isIlluminated ? "#fff8d8" : col.color;
+      ctx.globalAlpha = isIlluminated ? 1 : isCharging ? 0.85 : 0.28 + pulse * 0.14;
       ctx.beginPath();
-      ctx.moveTo(0, -col.radius * 0.56);
-      ctx.lineTo(col.radius * 0.56, 0);
-      ctx.lineTo(0, col.radius * 0.56);
-      ctx.lineTo(-col.radius * 0.56, 0);
+      ctx.moveTo(0, -col.radius * 0.58);
+      ctx.lineTo(col.radius * 0.58, 0);
+      ctx.lineTo(0, col.radius * 0.58);
+      ctx.lineTo(-col.radius * 0.58, 0);
       ctx.closePath();
       ctx.fill();
       ctx.globalAlpha = 1;
 
       // Radial charge progress arc
       if (col.charge > 0.01) {
-        ctx.strokeStyle = col.charge >= 0.99 ? "#fff2c2" : col.color;
+        ctx.strokeStyle = isIlluminated ? "#fff2c2" : col.color;
         ctx.lineWidth = 3.2;
         ctx.beginPath();
         ctx.arc(0, 0, col.radius + 5, -Math.PI / 2, -Math.PI / 2 + col.charge * Math.PI * 2);
@@ -1572,12 +1604,27 @@
     traceLightBeam();
     updateBeamParticles(dt);
 
-    // Update collector charges
+    // Update collector charges & illumination states
     for (const col of state.collectors) {
+      const prevState = col.state;
       if (col.hit) {
         col.charge = Math.min(1, col.charge + dt * 0.9);
       } else {
         col.charge = Math.max(0, col.charge - dt * 0.12);
+      }
+
+      if (col.charge >= 0.99) {
+        col.state = "illuminated";
+      } else if (col.hit) {
+        col.state = "charging";
+      } else {
+        col.state = "unlit";
+      }
+
+      if (prevState !== "illuminated" && col.state === "illuminated") {
+        const pos = getCollectorPos(col);
+        spawnRipple(pos.x, pos.y, "#fff2c2");
+        spawnBeamParticles(pos.x, pos.y, "collector", 8);
       }
     }
 
@@ -1616,6 +1663,9 @@
 
     // Symmetry axes & misaligned deflection guides
     drawSymmetryAxes();
+
+    // Predefined collector orbital tracks
+    drawCollectorTracks();
 
     // Real-time reflected light beam
     drawBeams();
@@ -1677,13 +1727,13 @@
     ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
     ctx.fillText("G1462  ·  KALEIDO HELIOSTAT", 26, 22);
 
-    const chargedCount = state.collectors.filter((c) => c.charge >= 0.99).length;
+    const chargedCount = state.collectors.filter((c) => c.state === "illuminated").length;
     ctx.textAlign = "right";
     ctx.fillStyle = chargedCount === state.collectors.length
       ? "rgba(255, 240, 178, 0.95)"
       : "rgba(182, 214, 244, 0.78)";
     ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText(`COLLECTORS: ${chargedCount} / ${state.collectors.length}`, w - 26, 22);
+    ctx.fillText(`ILLUMINATED: ${chargedCount} / ${state.collectors.length}`, w - 26, 22);
 
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";

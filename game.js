@@ -268,6 +268,7 @@
       for (const t of state.tiles) {
         t.state = "intact";
         t.crumbleTimer = 0;
+        t.crumbleDuration = num === 2 ? 2.0 : 2.2;
       }
 
       if (num === 2) {
@@ -287,8 +288,8 @@
           { x: 460, y: 256, angle: -Math.PI / 3, targetAngle: -Math.PI / 3, halfLen: 26, hit: false }
         ];
         state.collectors = [
-          { id: "A", angle: -Math.PI / 2, speed: 0.13, trackRadius: 290, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#8ee2ff" },
-          { id: "B", angle: Math.PI / 2, speed: -0.10, trackRadius: 248, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#ffd27a" }
+          { id: "A", angle: -Math.PI / 2, speed: 0.16, trackRadius: 290, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#8ee2ff" },
+          { id: "B", angle: Math.PI / 2, speed: -0.13, trackRadius: 248, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#ffd27a" }
         ];
         state.symmetryAxes = [
           { angle: -Math.PI / 2, misalign: 0, label: "ALIGNED", color: "rgba(227, 192, 114, 0.34)" },
@@ -1971,8 +1972,9 @@
       } else {
         col.charge = Math.max(0, col.charge - dt * 0.12);
         if (!state.dayComplete && col.illuminationTime > 0) {
-          // Penalty: losing illumination slowly drains accrued day time
-          col.illuminationTime = Math.max(0, col.illuminationTime - dt * 0.22);
+          // Penalty: tighter decay rate in Level 2
+          const decayRate = state.level.number === 2 ? 0.38 : 0.22;
+          col.illuminationTime = Math.max(0, col.illuminationTime - dt * decayRate);
           anyLosing = true;
         }
       }

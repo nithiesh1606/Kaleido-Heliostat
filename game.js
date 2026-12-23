@@ -91,6 +91,7 @@
     dayProgress: 0,
     dayComplete: false,
     losingLight: false,
+    levelElapsed: 0,
     tiles: Array.from({ length: 12 }, (_, i) => {
       const step = (Math.PI * 2) / 12;
       return {
@@ -262,6 +263,7 @@
         state.dayProgress = 0;
         state.dayComplete = false;
         state.losingLight = false;
+        state.levelElapsed = 0;
         state.tutorial.step = 0;
         state.tutorial.done = false;
         state.tutorial.rotatedShard = false;
@@ -1854,6 +1856,10 @@
     traceLightBeam();
     updateBeamParticles(dt);
 
+    if (!state.dayComplete) {
+      state.levelElapsed += dt;
+    }
+
     // Update collector charges, illumination timers & shared all-day progress
     let totalProgress = 0;
     let anyLosing = false;
@@ -2085,13 +2091,38 @@
       ctx.globalAlpha = 1;
     });
 
-    // Completion banner
+    // Completion victory card
     if (state.dayComplete) {
+      const cardW = 340;
+      const cardH = 128;
+      const cardX = cx - cardW * 0.5;
+      const cardY = cy - cardH * 0.5;
+
+      ctx.fillStyle = "rgba(7, 10, 20, 0.88)";
+      ctx.strokeStyle = "rgba(255, 224, 148, 0.88)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(cardX, cardY, cardW, cardH, 12);
+      ctx.fill();
+      ctx.stroke();
+
       ctx.textAlign = "center";
-      ctx.textBaseline = "top";
-      ctx.fillStyle = "rgba(255, 242, 194, 0.95)";
-      ctx.font = "600 14px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillText("ALL-DAY ILLUMINATION ACHIEVED  ·  Press R to Reset", cx, 22);
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(255, 224, 148, 0.9)";
+      ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText(`LEVEL ${state.level.number}  ·  ${state.level.name}`, cx, cardY + 26);
+
+      ctx.fillStyle = "#fff6da";
+      ctx.font = "700 22px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText("VICTORY", cx, cardY + 56);
+
+      ctx.fillStyle = "rgba(182, 226, 255, 0.88)";
+      ctx.font = "500 12px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText(`Daylight Cycle Completed in ${state.levelElapsed.toFixed(1)}s`, cx, cardY + 84);
+
+      ctx.fillStyle = "rgba(227, 192, 114, 0.82)";
+      ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText("Press R to Replay Level 1", cx, cardY + 108);
     }
 
     ctx.textAlign = "center";

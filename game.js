@@ -520,6 +520,47 @@
     target.restore();
   }
 
+  function drawHudPanel(x, y, width, height, accent) {
+    const gradient = ctx.createLinearGradient(x, y, x + width, y + height);
+    gradient.addColorStop(0, "rgba(17, 25, 43, 0.94)");
+    gradient.addColorStop(1, "rgba(6, 10, 20, 0.9)");
+
+    ctx.fillStyle = gradient;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(x, y, width, height, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(196, 220, 245, 0.12)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x + 10, y + 3);
+    ctx.lineTo(x + width - 10, y + 3);
+    ctx.stroke();
+  }
+
+  function drawWrappedHudText(text, x, y, maxWidth, lineHeight) {
+    const lines = [];
+    let line = "";
+    for (const word of text.split(/\s+/)) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (line && ctx.measureText(candidate).width > maxWidth) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = candidate;
+      }
+    }
+    if (line) lines.push(line);
+
+    lines.forEach((textLine, index) => {
+      ctx.fillText(textLine, x, y + index * lineHeight);
+    });
+    return lines.length;
+  }
+
   function drawCornerTracery(target, w, h) {
     const size = 165;
     const corners = [
@@ -2129,110 +2170,157 @@
       ctx.fill();
     }
 
-    // Minimal corner title stamp (keeps playfield unobstructed)
+    // Stained-glass HUD panels sit in the outer margins around the playfield.
     ctx.save();
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.fillStyle = "rgba(227, 192, 114, 0.72)";
-    ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText("G1462  ·  KALEIDO HELIOSTAT", 26, 22);
-    ctx.fillStyle = "rgba(142, 226, 255, 0.78)";
-    ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText(`LEVEL ${state.level.number}  ·  ${state.level.name}`, 26, 40);
-    ctx.fillStyle = "rgba(190, 206, 232, 0.62)";
-    ctx.font = "400 11px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText(state.level.goalHint, 26, 56);
+    const levelPanelX = 18;
+    const levelPanelY = 18;
+    const levelPanelWidth = 272;
+    const levelPanelHeight = state.level.number === 2 ? 124 : 88;
+    drawHudPanel(levelPanelX, levelPanelY, levelPanelWidth, levelPanelHeight, "rgba(181, 139, 61, 0.62)");
+
+    ctx.fillStyle = "rgba(227, 192, 114, 0.94)";
+    ctx.font = "700 10px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(`LEVEL ${state.level.number}  ·  ${state.level.name}`, levelPanelX + 12, levelPanelY + 10);
+    ctx.fillStyle = "rgba(205, 219, 239, 0.78)";
+    ctx.font = "400 10px 'Segoe UI', system-ui, sans-serif";
+    const hintLines = drawWrappedHudText(state.level.goalHint, levelPanelX + 12, levelPanelY + 30, levelPanelWidth - 24, 12);
+
     if (state.level.number === 2) {
       const routeText = (laneIndex, collectorId, requiredBounces) => {
         const path = state.lanePaths[laneIndex];
         const sequence = path.length
-          ? path.map((shardIndex) => `S${shardIndex + 1}`).join(" → ")
+          ? `${path.length > 3 ? "… " : ""}${path.slice(-3).map((shardIndex) => `S${shardIndex + 1}`).join(" → ")}`
           : "aim at a shard";
         const ready = state.collectors[laneIndex].hit && path.length >= requiredBounces;
         return `LANE ${laneIndex + 1}  ${sequence} → ${collectorId}  ${Math.min(path.length, requiredBounces)}/${requiredBounces}${ready ? " · READY" : ""}`;
       };
-      ctx.font = "500 10px 'Segoe UI', system-ui, sans-serif";
+      const routeY = levelPanelY + 30 + hintLines * 12 + 3;
+      ctx.font = "500 9px 'Segoe UI', system-ui, sans-serif";
       ctx.fillStyle = "rgba(142, 226, 255, 0.82)";
-      ctx.fillText(routeText(0, "A", 1), 26, 73);
+      ctx.fillText(routeText(0, "A", 1), levelPanelX + 12, routeY);
       ctx.fillStyle = "rgba(255, 210, 122, 0.82)";
-      ctx.fillText(routeText(1, "B", 2), 26, 87);
+      ctx.fillText(routeText(1, "B", 2), levelPanelX + 12, routeY + 12);
     }
 
-    // All-day illumination HUD (top-right)
-    const panelW = 216;
-    const panelX = w - panelW - 22;
-    const panelY = 18;
-
-    ctx.fillStyle = "rgba(8, 11, 20, 0.78)";
-    ctx.strokeStyle = state.dayComplete
-      ? "rgba(255, 240, 178, 0.72)"
-      : state.losingLight
-        ? "rgba(255, 116, 108, 0.55)"
-        : "rgba(181, 139, 61, 0.42)";
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.roundRect(panelX, panelY, panelW, 74, 8);
-    ctx.fill();
-    ctx.stroke();
-
+    const shardPanelX = levelPanelX;
+    const shardPanelY = levelPanelY + levelPanelHeight + 8;
+    const shardColumns = 2;
+    const shardRows = Math.ceil(state.shards.length / shardColumns);
+    const shardPanelHeight = 34 + shardRows * 17;
+    drawHudPanel(shardPanelX, shardPanelY, levelPanelWidth, shardPanelHeight, "rgba(104, 178, 232, 0.48)");
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.fillStyle = "rgba(227, 192, 114, 0.88)";
-    ctx.font = "600 10px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText("ALL-DAY ILLUMINATION", panelX + 10, panelY + 9);
+    ctx.fillStyle = "rgba(142, 226, 255, 0.9)";
+    ctx.font = "600 9px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("SHARD ORIENTATIONS", shardPanelX + 12, shardPanelY + 9);
+    ctx.font = "500 10px 'Segoe UI', system-ui, sans-serif";
+    state.shards.forEach((shard, index) => {
+      const column = Math.floor(index / shardRows);
+      const row = index % shardRows;
+      const angle = ((shard.angle % Math.PI) + Math.PI) % Math.PI;
+      const degrees = Math.round((angle * 180) / Math.PI);
+      const textX = shardPanelX + 14 + column * 124;
+      const textY = shardPanelY + 25 + row * 17;
+      ctx.fillStyle = shard.hit
+        ? "#fff0b8"
+        : index % 2 === 0
+          ? "rgba(142, 226, 255, 0.76)"
+          : "rgba(255, 210, 122, 0.76)";
+      ctx.fillText(`S${index + 1}   ${degrees.toString().padStart(3, "0")}°`, textX, textY);
+    });
 
+    const statusPanelWidth = 250;
+    const statusPanelX = w - statusPanelWidth - 18;
+    const statusPanelY = 18;
+    const statusPanelHeight = 72 + state.collectors.length * 38;
+    const statusAccent = state.dayComplete
+      ? "rgba(255, 240, 178, 0.72)"
+      : state.losingLight
+        ? "rgba(255, 116, 108, 0.62)"
+        : "rgba(181, 139, 61, 0.58)";
+    drawHudPanel(statusPanelX, statusPanelY, statusPanelWidth, statusPanelHeight, statusAccent);
+
+    const remainingDaylight = state.collectors.reduce(
+      (remaining, collector) => Math.max(remaining, collector.goalTime - collector.illuminationTime),
+      0
+    );
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "rgba(227, 192, 114, 0.92)";
+    ctx.font = "600 9px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("DAYLIGHT REMAINING", statusPanelX + 12, statusPanelY + 10);
     ctx.textAlign = "right";
-    ctx.fillStyle = state.dayComplete ? "#fff4c8" : state.losingLight ? "#ff9b94" : "#d8e6f8";
-    ctx.fillText(`${Math.round(state.dayProgress * 100)}%`, panelX + panelW - 10, panelY + 9);
+    ctx.fillStyle = state.dayComplete ? "#fff4c8" : "#eaf4ff";
+    ctx.font = "700 16px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(`${remainingDaylight.toFixed(1)}s`, statusPanelX + statusPanelWidth - 12, statusPanelY + 7);
 
-    // Shared progress bar
-    const barX = panelX + 10;
-    const barY = panelY + 26;
-    const barW = panelW - 20;
+    const progressX = statusPanelX + 12;
+    const progressY = statusPanelY + 34;
+    const progressWidth = statusPanelWidth - 24;
+    ctx.textAlign = "left";
+    ctx.fillStyle = "rgba(190, 206, 232, 0.78)";
+    ctx.font = "500 9px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("ILLUMINATION", progressX, progressY);
+    ctx.textAlign = "right";
+    ctx.fillStyle = state.losingLight ? "#ff9b94" : "#d8e6f8";
+    ctx.fillText(`${Math.round(state.dayProgress * 100)}%`, progressX + progressWidth, progressY);
     ctx.fillStyle = "rgba(255, 255, 255, 0.1)";
     ctx.beginPath();
-    ctx.roundRect(barX, barY, barW, 8, 4);
+    ctx.roundRect(progressX, progressY + 14, progressWidth, 6, 3);
     ctx.fill();
-
     if (state.dayProgress > 0.002) {
-      const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
-      grad.addColorStop(0, "#8ee2ff");
-      grad.addColorStop(0.5, "#ffd27a");
-      grad.addColorStop(1, "#9ef5c2");
-      ctx.fillStyle = grad;
+      const progressGradient = ctx.createLinearGradient(progressX, 0, progressX + progressWidth, 0);
+      progressGradient.addColorStop(0, "#8ee2ff");
+      progressGradient.addColorStop(0.5, "#ffd27a");
+      progressGradient.addColorStop(1, "#9ef5c2");
+      ctx.fillStyle = progressGradient;
       ctx.beginPath();
-      ctx.roundRect(barX, barY, Math.max(6, barW * state.dayProgress), 8, 4);
+      ctx.roundRect(progressX, progressY + 14, Math.max(6, progressWidth * state.dayProgress), 6, 3);
       ctx.fill();
     }
 
-    // Individual collector status pills
-    const pillCount = state.collectors.length;
-    const pillGap = 4;
-    const pillW = (barW - pillGap * (pillCount - 1)) / pillCount;
-    state.collectors.forEach((col, i) => {
-      const px = barX + i * (pillW + pillGap);
-      const py = panelY + 42;
-      const pct = Math.round((col.illuminationTime / col.goalTime) * 100);
-      ctx.fillStyle = col.hit ? "rgba(255, 255, 255, 0.1)" : "rgba(255, 255, 255, 0.04)";
-      ctx.strokeStyle = col.state === "illuminated" ? "#fff2c2" : col.color;
-      ctx.globalAlpha = col.hit || col.illuminationTime > 0 ? 0.92 : 0.45;
+    state.collectors.forEach((collector, index) => {
+      const rowX = statusPanelX + 10;
+      const rowY = statusPanelY + 62 + index * 38;
+      const rowWidth = statusPanelWidth - 20;
+      const rowProgress = Math.min(1, collector.illuminationTime / collector.goalTime);
+      const collectorStatus = collector.hit
+        ? collector.state === "illuminated" ? "STABLE" : "ON BEAM"
+        : collector.illuminationTime > 0 ? "FADING" : "SEEKING";
+
+      ctx.fillStyle = "rgba(4, 8, 16, 0.54)";
+      ctx.strokeStyle = collector.color;
+      ctx.globalAlpha = collector.hit || collector.illuminationTime > 0 ? 0.9 : 0.52;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.roundRect(px, py, pillW, 22, 4);
+      ctx.roundRect(rowX, rowY, rowWidth, 32, 5);
       ctx.fill();
       ctx.stroke();
-
-      ctx.fillStyle = col.color;
-      ctx.beginPath();
-      ctx.arc(px + 9, py + 11, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.textAlign = "right";
-      ctx.textBaseline = "middle";
-      ctx.fillStyle = "#e8f0fc";
-      ctx.font = "600 10px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillText(`${pct}%`, px + pillW - 6, py + 11);
       ctx.globalAlpha = 1;
+
+      ctx.textAlign = "left";
+      ctx.fillStyle = collector.color;
+      ctx.font = "700 9px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText(collector.id, rowX + 8, rowY + 6);
+      ctx.fillStyle = "#e8f0fc";
+      ctx.font = "500 9px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText(collectorStatus, rowX + 24, rowY + 6);
+      ctx.textAlign = "right";
+      ctx.fillStyle = "rgba(216, 230, 248, 0.82)";
+      ctx.fillText(`${Math.round(rowProgress * 100)}%`, rowX + rowWidth - 8, rowY + 6);
+
+      ctx.fillStyle = "rgba(255, 255, 255, 0.1)";
+      ctx.beginPath();
+      ctx.roundRect(rowX + 8, rowY + 21, rowWidth - 16, 4, 2);
+      ctx.fill();
+      if (rowProgress > 0) {
+        ctx.fillStyle = collector.color;
+        ctx.beginPath();
+        ctx.roundRect(rowX + 8, rowY + 21, Math.max(4, (rowWidth - 16) * rowProgress), 4, 2);
+        ctx.fill();
+      }
     });
 
     // Completion victory card
@@ -2276,7 +2364,7 @@
     ctx.textBaseline = "bottom";
     ctx.fillStyle = "rgba(182, 198, 228, 0.56)";
     ctx.font = "500 12px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText("WASD/Arrows: Move  ·  Drag: Reposition  ·  Click/Wheel: Rotate  ·  1/2: Level  ·  R: Reset", cx, h - 18);
+    ctx.fillText("WASD/Arrows: move  ·  Drag shards: reposition  ·  Click shard: rotate  ·  Wheel: adjust shard/source  ·  1/2: level  ·  R: reset", cx, h - 18);
     ctx.restore();
   }
 

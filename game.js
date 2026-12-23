@@ -82,6 +82,7 @@
     ],
     beamSegments: [],
     beamHits: [],
+    beamParticles: [],
     nodes: Array.from({ length: CONFIG.symmetry }, (_, i) => ({
       index: i,
       angle: i * ((Math.PI * 2) / CONFIG.symmetry) - Math.PI / 2,
@@ -1229,15 +1230,67 @@
     }
   }
 
+  function spawnBeamParticles(x, y, type, count = 2) {
+    if (state.beamParticles.length > 140) return;
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = (type === "collector" ? 55 : 32) + Math.random() * 55;
+      state.beamParticles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        radius: 1.2 + Math.random() * 2,
+        life: 0.35 + Math.random() * 0.45,
+        maxLife: 0.8,
+        color: type === "collector" ? "#9ef5ff" : "#ffd884"
+      });
+    }
+  }
+
+  function updateBeamParticles(dt) {
+    // Emit fresh sparks at active bounce and collector impact points
+    for (const hit of state.beamHits) {
+      if (hit.type === "shard" && Math.random() < 0.35) {
+        spawnBeamParticles(hit.x, hit.y, "shard", 1);
+      } else if (hit.type === "collector" && Math.random() < 0.65) {
+        spawnBeamParticles(hit.x, hit.y, "collector", 2);
+      }
+    }
+
+    for (let i = state.beamParticles.length - 1; i >= 0; i--) {
+      const p = state.beamParticles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= 0.96;
+      p.vy *= 0.96;
+      p.life -= dt;
+      if (p.life <= 0) state.beamParticles.splice(i, 1);
+    }
+  }
+
   function drawBeams() {
     if (state.beamSegments.length === 0) return;
 
+    const flicker = 0.92 + 0.08 * Math.sin(state.time * 11.5);
+
     ctx.save();
     ctx.lineCap = "round";
+    ctx.globalCompositeOperation = "lighter";
 
-    // Outer golden aura
-    ctx.strokeStyle = "rgba(255, 208, 112, 0.22)";
-    ctx.lineWidth = 14;
+    // Outer chromatic/golden aura
+    ctx.strokeStyle = `rgba(255, 196, 94, ${0.18 * flicker})`;
+    ctx.lineWidth = 18;
+    ctx.beginPath();
+    for (const seg of state.beamSegments) {
+      ctx.moveTo(seg.x1, seg.y1);
+      ctx.lineTo(seg.x2, seg.y2);
+    }
+    ctx.stroke();
+
+    // Subtle cool prism halo
+    ctx.strokeStyle = `rgba(120, 206, 255, ${0.11 * flicker})`;
+    ctx.lineWidth = 10;
     ctx.beginPath();
     for (const seg of state.beamSegments) {
       ctx.moveTo(seg.x1, seg.y1);
@@ -1246,8 +1299,8 @@
     ctx.stroke();
 
     // Mid warm glow
-    ctx.strokeStyle = "rgba(255, 224, 148, 0.55)";
-    ctx.lineWidth = 5;
+    ctx.strokeStyle = `rgba(255, 224, 148, ${0.58 * flicker})`;
+    ctx.lineWidth = 4.6;
     ctx.beginPath();
     for (const seg of state.beamSegments) {
       ctx.moveTo(seg.x1, seg.y1);
@@ -1256,7 +1309,7 @@
     ctx.stroke();
 
     // Crisp bright core
-    ctx.strokeStyle = "rgba(255, 252, 236, 0.95)";
+    ctx.strokeStyle = "rgba(255, 253, 240, 0.95)";
     ctx.lineWidth = 2;
     ctx.beginPath();
     for (const seg of state.beamSegments) {
@@ -1265,16 +1318,46 @@
     }
     ctx.stroke();
 
-    // Bounce / impact sparks
+    // Traveling photon pulses along each segment
+    for (let sIdx = 0; sIdx < state.beamSegments.length; sIdx++) {
+      const seg = state.beamSegments[sIdx];
+      const len = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1);
+      const pulseCount = Math.max(1, Math.floor(len / 95));
+      for (let i = 0; i < pulseCount; i++) {
+        const t = ((state.time * 1.45 + i / pulseCount + sIdx * 0.23) % 1 + 1) % 1;
+        const px = seg.x1 + (seg.x2 - seg.x1) * t;
+        const py = seg.y1 + (seg.y2 - seg.y1) * t;
+        const pg = ctx.createRadialGradient(px, py, 0.5, px, py, 9);
+        pg.addColorStop(0, "rgba(255, 255, 245, 0.9)");
+        pg.addColorStop(0.5, "rgba(255, 214, 128, 0.42)");
+        pg.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = pg;
+        ctx.beginPath();
+        ctx.arc(px, py, 9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Bounce / impact flares
     for (const hit of state.beamHits) {
-      const r = hit.type === "collector" ? 18 : 10;
+      const r = hit.type === "collector" ? 24 : 13;
       const g = ctx.createRadialGradient(hit.x, hit.y, 1, hit.x, hit.y, r);
-      g.addColorStop(0, "rgba(255, 252, 232, 0.95)");
-      g.addColorStop(0.4, "rgba(255, 206, 108, 0.55)");
+      g.addColorStop(0, "rgba(255, 253, 236, 0.95)");
+      g.addColorStop(0.38, hit.type === "collector" ? "rgba(130, 228, 255, 0.65)" : "rgba(255, 206, 108, 0.6)");
       g.addColorStop(1, "rgba(0, 0, 0, 0)");
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(hit.x, hit.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Spark particles emitted from shard bounces and collector hits
+    for (const p of state.beamParticles) {
+      const alpha = Math.max(0, p.life / p.maxLife);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -1412,6 +1495,7 @@
 
     // Trace real-time light beam reflections
     traceLightBeam();
+    updateBeamParticles(dt);
 
     // Update collector charges
     for (const col of state.collectors) {

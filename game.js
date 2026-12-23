@@ -83,6 +83,19 @@
     dayProgress: 0,
     dayComplete: false,
     losingLight: false,
+    tiles: Array.from({ length: 12 }, (_, i) => {
+      const step = (Math.PI * 2) / 12;
+      return {
+        index: i,
+        a0: i * step - Math.PI / 2,
+        a1: (i + 1) * step - Math.PI / 2,
+        rInner: 112,
+        rOuter: 174,
+        state: "intact", // "intact" | "crumbling" | "destroyed"
+        crumbleTimer: 0,
+        crumbleDuration: 2.2
+      };
+    }),
     beamSegments: [],
     beamHits: [],
     beamParticles: [],
@@ -241,6 +254,10 @@
         state.dayProgress = 0;
         state.dayComplete = false;
         state.losingLight = false;
+        for (const t of state.tiles) {
+          t.state = "intact";
+          t.crumbleTimer = 0;
+        }
         spawnRipple(CONFIG.logicalWidth * 0.5, CONFIG.logicalHeight * 0.5, CONFIG.palette.brassLight);
       }
     });
@@ -874,10 +891,103 @@
     ctx.restore();
   }
 
+  function getTileAt(x, y) {
+    const cx = CONFIG.logicalWidth * 0.5;
+    const cy = CONFIG.logicalHeight * 0.5;
+    const dx = x - cx;
+    const dy = y - cy;
+    const r = Math.hypot(dx, dy);
+    if (r < 112 || r > 174) return null;
+
+    let angle = Math.atan2(dy, dx) + Math.PI / 2;
+    while (angle < 0) angle += Math.PI * 2;
+    angle = angle % (Math.PI * 2);
+    const idx = Math.floor((angle / (Math.PI * 2)) * state.tiles.length) % state.tiles.length;
+    return state.tiles[idx];
+  }
+
+  function updateTiles(dt) {
+    for (const tile of state.tiles) {
+      if (tile.state === "crumbling") {
+        tile.crumbleTimer += dt;
+        if (tile.crumbleTimer >= tile.crumbleDuration) {
+          tile.state = "destroyed";
+          tile.crumbleTimer = tile.crumbleDuration;
+          const midA = (tile.a0 + tile.a1) * 0.5;
+          const midR = (tile.rInner + tile.rOuter) * 0.5;
+          const tx = CONFIG.logicalWidth * 0.5 + Math.cos(midA) * midR;
+          const ty = CONFIG.logicalHeight * 0.5 + Math.sin(midA) * midR;
+          spawnRipple(tx, ty, "rgba(255, 116, 108, 0.85)");
+          spawnBeamParticles(tx, ty, "shard", 6);
+        }
+      }
+    }
+  }
+
+  function drawFloorTiles() {
+    const cx = CONFIG.logicalWidth * 0.5;
+    const cy = CONFIG.logicalHeight * 0.5;
+
+    ctx.save();
+    for (const tile of state.tiles) {
+      const progress = tile.crumbleTimer / tile.crumbleDuration;
+      const shake = tile.state === "crumbling"
+        ? (Math.sin(state.time * 42 + tile.index) * 1.6 * progress)
+        : 0;
+
+      ctx.save();
+      ctx.translate(cx + shake, cy + shake * 0.6);
+
+      ctx.beginPath();
+      ctx.arc(0, 0, tile.rOuter, tile.a0, tile.a1);
+      ctx.arc(0, 0, tile.rInner, tile.a1, tile.a0, true);
+      ctx.closePath();
+
+      if (tile.state === "destroyed") {
+        ctx.fillStyle = "rgba(4, 5, 10, 0.86)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255, 100, 96, 0.36)";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      } else if (tile.state === "crumbling") {
+        const r = Math.round(110 + 135 * progress);
+        const g = Math.round(78 - 28 * progress);
+        const b = Math.round(52 - 18 * progress);
+        ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.52)`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(255, 138, 102, ${0.45 + progress * 0.45})`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Simple fracture lines growing with crumble progress
+        const midA = (tile.a0 + tile.a1) * 0.5;
+        const midR = (tile.rInner + tile.rOuter) * 0.5;
+        ctx.strokeStyle = `rgba(255, 224, 178, ${0.35 + progress * 0.5})`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(midA) * tile.rInner, Math.sin(midA) * tile.rInner);
+        ctx.lineTo(Math.cos(midA + 0.06) * midR, Math.sin(midA + 0.06) * midR);
+        ctx.lineTo(Math.cos(midA - 0.04) * tile.rOuter, Math.sin(midA - 0.04) * tile.rOuter);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = "rgba(38, 56, 98, 0.14)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(181, 139, 61, 0.22)";
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   function updatePlayer(dt) {
     const p = state.player;
     const cx = CONFIG.logicalWidth * 0.5;
     const cy = CONFIG.logicalHeight * 0.5;
+    const prevX = p.x;
+    const prevY = p.y;
 
     let ix = 0;
     let iy = 0;
@@ -953,6 +1063,21 @@
       p.walkPhase += dt * (7 + (speedMag / p.speed) * 6);
     } else {
       p.walkPhase = 0;
+    }
+
+    // Player-to-tile collision & crumbling tile activation
+    const tile = getTileAt(p.x, p.y);
+    if (tile) {
+      if (tile.state === "destroyed") {
+        // Prevent walking onto destroyed tiles
+        p.x = prevX;
+        p.y = prevY;
+        p.vx *= 0.25;
+        p.vy *= 0.25;
+      } else if (tile.state === "intact") {
+        tile.state = "crumbling";
+        tile.crumbleTimer = 0;
+      }
     }
   }
 
@@ -1599,6 +1724,7 @@
   function update(dt) {
     state.time += dt;
     updatePlayer(dt);
+    updateTiles(dt);
 
     // Smoothly interpolate heliostat, nodes, and shard rotations
     state.heliostat.angle += (state.heliostat.targetAngle - state.heliostat.angle) * Math.min(1, dt * 10);
@@ -1696,6 +1822,9 @@
 
     // Symmetry axes & misaligned deflection guides
     drawSymmetryAxes();
+
+    // Crumbling stained-glass floor tiles
+    drawFloorTiles();
 
     // Predefined collector orbital tracks
     drawCollectorTracks();

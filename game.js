@@ -83,6 +83,11 @@
     beamSegments: [],
     beamHits: [],
     beamParticles: [],
+    symmetryAxes: [
+      { angle: -Math.PI / 2, misalign: 0, label: "ALIGNED", color: "rgba(227, 192, 114, 0.34)" },
+      { angle: -Math.PI / 2 + Math.PI / 3, misalign: 0.21, label: "+12°", color: "rgba(255, 116, 108, 0.52)" },
+      { angle: -Math.PI / 2 + (2 * Math.PI) / 3, misalign: -0.26, label: "-15°", color: "rgba(198, 128, 255, 0.52)" }
+    ],
     nodes: Array.from({ length: CONFIG.symmetry }, (_, i) => ({
       index: i,
       angle: i * ((Math.PI * 2) / CONFIG.symmetry) - Math.PI / 2,
@@ -1214,10 +1219,32 @@
       state.beamHits.push({ x: hitPoint.x, y: hitPoint.y, type: hitType });
 
       if (hitType === "shard") {
-        state.shards[hitIndex].hit = true;
+        const shard = state.shards[hitIndex];
+        shard.hit = true;
         const dot = dx * normal.x + dy * normal.y;
-        dx = dx - 2 * dot * normal.x;
-        dy = dy - 2 * dot * normal.y;
+        let rdx = dx - 2 * dot * normal.x;
+        let rdy = dy - 2 * dot * normal.y;
+
+        // Check if the shard lies on a misaligned symmetry axis
+        const cx = CONFIG.logicalWidth * 0.5;
+        const cy = CONFIG.logicalHeight * 0.5;
+        const shardAngle = Math.atan2(shard.y - cy, shard.x - cx);
+        for (const axis of state.symmetryAxes) {
+          if (Math.abs(axis.misalign) < 0.001) continue;
+          const dA = Math.abs(Math.sin(shardAngle - axis.angle));
+          if (dA < Math.sin(0.32)) { // within ~18 deg of axis line (both sides)
+            const cosM = Math.cos(axis.misalign);
+            const sinM = Math.sin(axis.misalign);
+            const nx = rdx * cosM - rdy * sinM;
+            const ny = rdx * sinM + rdy * cosM;
+            rdx = nx;
+            rdy = ny;
+            break;
+          }
+        }
+
+        dx = rdx;
+        dy = rdy;
         ox = hitPoint.x;
         oy = hitPoint.y;
         lastShard = hitIndex;
@@ -1267,6 +1294,54 @@
       p.life -= dt;
       if (p.life <= 0) state.beamParticles.splice(i, 1);
     }
+  }
+
+  function drawSymmetryAxes() {
+    const cx = CONFIG.logicalWidth * 0.5;
+    const cy = CONFIG.logicalHeight * 0.5;
+    const r = CONFIG.radii.windowOuter;
+    const pulse = 0.78 + 0.22 * Math.sin(state.time * 2.4);
+
+    ctx.save();
+    for (const axis of state.symmetryAxes) {
+      const misaligned = Math.abs(axis.misalign) > 0.001;
+      const ux = Math.cos(axis.angle);
+      const uy = Math.sin(axis.angle);
+
+      ctx.save();
+      ctx.strokeStyle = axis.color;
+      ctx.lineWidth = misaligned ? 2.2 : 1.4;
+      ctx.globalAlpha = misaligned ? pulse : 0.7;
+      ctx.setLineDash(misaligned ? [8, 6] : [14, 10]);
+
+      ctx.beginPath();
+      ctx.moveTo(cx - ux * r, cy - uy * r);
+      ctx.lineTo(cx + ux * r, cy + uy * r);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Degree offset badge on the outer edge for misaligned axes
+      if (misaligned) {
+        const bx = cx + ux * (r + 22);
+        const by = cy + uy * (r + 22);
+        ctx.fillStyle = "rgba(10, 12, 22, 0.85)";
+        ctx.strokeStyle = axis.color;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(bx - 22, by - 10, 44, 20, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.globalAlpha = 0.95;
+        ctx.fillStyle = axis.color;
+        ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(axis.label, bx, by);
+      }
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   function drawBeams() {
@@ -1538,6 +1613,9 @@
 
     // Interactive heliostat perimeter nodes
     drawInteractiveNodes();
+
+    // Symmetry axes & misaligned deflection guides
+    drawSymmetryAxes();
 
     // Real-time reflected light beam
     drawBeams();

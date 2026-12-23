@@ -287,9 +287,8 @@
           { x: 460, y: 256, angle: -Math.PI / 3, targetAngle: -Math.PI / 3, halfLen: 26, hit: false }
         ];
         state.collectors = [
-          { id: "A", angle: -Math.PI / 2, speed: 0.14, trackRadius: 290, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#8ee2ff" },
-          { id: "B", angle: Math.PI / 6, speed: -0.12, trackRadius: 262, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#ffd27a" },
-          { id: "C", angle: (5 * Math.PI) / 6, speed: 0.10, trackRadius: 234, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#9ef5c2" }
+          { id: "A", angle: -Math.PI / 2, speed: 0.13, trackRadius: 290, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#8ee2ff" },
+          { id: "B", angle: Math.PI / 2, speed: -0.10, trackRadius: 248, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#ffd27a" }
         ];
         state.symmetryAxes = [
           { angle: -Math.PI / 2, misalign: 0, label: "ALIGNED", color: "rgba(227, 192, 114, 0.34)" },
@@ -1390,107 +1389,111 @@
     for (const s of state.shards) s.hit = false;
     for (const c of state.collectors) c.hit = false;
 
-    let dx = Math.cos(state.heliostat.angle);
-    let dy = Math.sin(state.heliostat.angle);
-    let ox = cx + dx * (CONFIG.radii.heliostatCore + 2);
-    let oy = cy + dy * (CONFIG.radii.heliostatCore + 2);
-    let lastShard = -1;
+    // Level 2 emits two opposing beams so both independent collectors can be lit simultaneously
+    const emitAngles = state.level.number === 2
+      ? [state.heliostat.angle, state.heliostat.angle + Math.PI]
+      : [state.heliostat.angle];
 
-    for (let b = 0; b < maxBounces; b++) {
-      let bestT = Infinity;
-      let hitPoint = null;
-      let hitType = "rim";
-      let hitIndex = -1;
-      let normal = { x: 0, y: 0 };
+    for (const startAngle of emitAngles) {
+      let dx = Math.cos(startAngle);
+      let dy = Math.sin(startAngle);
+      let ox = cx + dx * (CONFIG.radii.heliostatCore + 2);
+      let oy = cy + dy * (CONFIG.radii.heliostatCore + 2);
+      let lastShard = -1;
 
-      // Intersect outer rose window rim
-      const rimHit = rayCircleIntersect(ox, oy, dx, dy, cx, cy, CONFIG.radii.windowInnerRim);
-      if (rimHit && rimHit.t < bestT) {
-        bestT = rimHit.t;
-        hitPoint = rimHit;
-        hitType = "rim";
-      }
+      for (let b = 0; b < maxBounces; b++) {
+        let bestT = Infinity;
+        let hitPoint = null;
+        let hitType = "rim";
+        let hitIndex = -1;
+        let normal = { x: 0, y: 0 };
 
-      // Intersect reflective shards
-      for (let i = 0; i < state.shards.length; i++) {
-        if (i === lastShard) continue;
-        const s = state.shards[i];
-        const ux = Math.cos(s.angle);
-        const uy = Math.sin(s.angle);
-        const hit = raySegmentIntersect(
-          ox, oy, dx, dy,
-          s.x - ux * s.halfLen, s.y - uy * s.halfLen,
-          s.x + ux * s.halfLen, s.y + uy * s.halfLen
-        );
-        if (hit && hit.t < bestT) {
-          bestT = hit.t;
-          hitPoint = hit;
-          hitType = "shard";
-          hitIndex = i;
-          // Mirror normal perpendicular to segment
-          let nx = -uy;
-          let ny = ux;
-          if (dx * nx + dy * ny > 0) {
-            nx = -nx;
-            ny = -ny;
-          }
-          normal = { x: nx, y: ny };
+        // Intersect outer rose window rim
+        const rimHit = rayCircleIntersect(ox, oy, dx, dy, cx, cy, CONFIG.radii.windowInnerRim);
+        if (rimHit && rimHit.t < bestT) {
+          bestT = rimHit.t;
+          hitPoint = rimHit;
+          hitType = "rim";
         }
-      }
 
-      // Intersect moving collectors
-      for (let i = 0; i < state.collectors.length; i++) {
-        const col = state.collectors[i];
-        const pos = getCollectorPos(col);
-        const hit = rayCircleIntersect(ox, oy, dx, dy, pos.x, pos.y, col.radius + 4);
-        if (hit && hit.t < bestT) {
-          bestT = hit.t;
-          hitPoint = hit;
-          hitType = "collector";
-          hitIndex = i;
-        }
-      }
-
-      if (!hitPoint) break;
-
-      state.beamSegments.push({ x1: ox, y1: oy, x2: hitPoint.x, y2: hitPoint.y });
-      state.beamHits.push({ x: hitPoint.x, y: hitPoint.y, type: hitType });
-
-      if (hitType === "shard") {
-        const shard = state.shards[hitIndex];
-        shard.hit = true;
-        const dot = dx * normal.x + dy * normal.y;
-        let rdx = dx - 2 * dot * normal.x;
-        let rdy = dy - 2 * dot * normal.y;
-
-        // Check if the shard lies on a misaligned symmetry axis
-        const cx = CONFIG.logicalWidth * 0.5;
-        const cy = CONFIG.logicalHeight * 0.5;
-        const shardAngle = Math.atan2(shard.y - cy, shard.x - cx);
-        for (const axis of state.symmetryAxes) {
-          if (Math.abs(axis.misalign) < 0.001) continue;
-          const dA = Math.abs(Math.sin(shardAngle - axis.angle));
-          if (dA < Math.sin(0.32)) { // within ~18 deg of axis line (both sides)
-            const cosM = Math.cos(axis.misalign);
-            const sinM = Math.sin(axis.misalign);
-            const nx = rdx * cosM - rdy * sinM;
-            const ny = rdx * sinM + rdy * cosM;
-            rdx = nx;
-            rdy = ny;
-            break;
+        // Intersect reflective shards
+        for (let i = 0; i < state.shards.length; i++) {
+          if (i === lastShard) continue;
+          const s = state.shards[i];
+          const ux = Math.cos(s.angle);
+          const uy = Math.sin(s.angle);
+          const hit = raySegmentIntersect(
+            ox, oy, dx, dy,
+            s.x - ux * s.halfLen, s.y - uy * s.halfLen,
+            s.x + ux * s.halfLen, s.y + uy * s.halfLen
+          );
+          if (hit && hit.t < bestT) {
+            bestT = hit.t;
+            hitPoint = hit;
+            hitType = "shard";
+            hitIndex = i;
+            let nx = -uy;
+            let ny = ux;
+            if (dx * nx + dy * ny > 0) {
+              nx = -nx;
+              ny = -ny;
+            }
+            normal = { x: nx, y: ny };
           }
         }
 
-        dx = rdx;
-        dy = rdy;
-        ox = hitPoint.x;
-        oy = hitPoint.y;
-        lastShard = hitIndex;
-      } else if (hitType === "collector") {
-        state.collectors[hitIndex].hit = true;
-        break;
-      } else {
-        break;
+        // Intersect moving collectors
+        for (let i = 0; i < state.collectors.length; i++) {
+          const col = state.collectors[i];
+          const pos = getCollectorPos(col);
+          const hit = rayCircleIntersect(ox, oy, dx, dy, pos.x, pos.y, col.radius + 4);
+          if (hit && hit.t < bestT) {
+            bestT = hit.t;
+            hitPoint = hit;
+            hitType = "collector";
+            hitIndex = i;
+          }
+        }
+
+        if (!hitPoint) break;
+
+        state.beamSegments.push({ x1: ox, y1: oy, x2: hitPoint.x, y2: hitPoint.y });
+        state.beamHits.push({ x: hitPoint.x, y: hitPoint.y, type: hitType });
+
+        if (hitType === "shard") {
+          const shard = state.shards[hitIndex];
+          shard.hit = true;
+          const dot = dx * normal.x + dy * normal.y;
+          let rdx = dx - 2 * dot * normal.x;
+          let rdy = dy - 2 * dot * normal.y;
+
+          // Check if the shard lies on a misaligned symmetry axis
+          const shardAngle = Math.atan2(shard.y - cy, shard.x - cx);
+          for (const axis of state.symmetryAxes) {
+            if (Math.abs(axis.misalign) < 0.001) continue;
+            const dA = Math.abs(Math.sin(shardAngle - axis.angle));
+            if (dA < Math.sin(0.32)) {
+              const cosM = Math.cos(axis.misalign);
+              const sinM = Math.sin(axis.misalign);
+              const nx = rdx * cosM - rdy * sinM;
+              const ny = rdx * sinM + rdy * cosM;
+              rdx = nx;
+              rdy = ny;
+              break;
+            }
+          }
+
+          dx = rdx;
+          dy = rdy;
+          ox = hitPoint.x;
+          oy = hitPoint.y;
+          lastShard = hitIndex;
+        } else if (hitType === "collector") {
+          state.collectors[hitIndex].hit = true;
+          break;
+        } else {
+          break;
+        }
       }
     }
   }
@@ -1925,13 +1928,14 @@
     }
 
     // Update collector charges, illumination timers & shared all-day progress
+    const allLit = state.collectors.every((c) => c.hit);
     let totalProgress = 0;
     let anyLosing = false;
     for (const col of state.collectors) {
       const prevState = col.state;
       if (col.hit) {
         col.charge = Math.min(1, col.charge + dt * 0.9);
-        if (!state.dayComplete) {
+        if (!state.dayComplete && (state.level.number === 1 || allLit)) {
           col.illuminationTime = Math.min(col.goalTime, col.illuminationTime + dt);
         }
       } else {

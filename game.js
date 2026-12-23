@@ -51,6 +51,25 @@
     lastTimestamp: 0,
     motes: [],
     keys: new Set(),
+    pointer: {
+      x: 0,
+      y: 0,
+      inside: false,
+      hoveredNode: -1,
+      hoveredCenter: false
+    },
+    heliostat: {
+      angle: -Math.PI / 2,
+      targetAngle: -Math.PI / 2
+    },
+    nodes: Array.from({ length: CONFIG.symmetry }, (_, i) => ({
+      index: i,
+      angle: i * ((Math.PI * 2) / CONFIG.symmetry) - Math.PI / 2,
+      active: i % 4 === 0,
+      mirrorAngle: i * ((Math.PI * 2) / CONFIG.symmetry),
+      targetMirrorAngle: i * ((Math.PI * 2) / CONFIG.symmetry)
+    })),
+    ripples: [],
     player: {
       x: 640,
       y: 360 + 185,
@@ -64,6 +83,84 @@
       walkPhase: 0
     }
   };
+
+  function getCanvasCoords(e) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = CONFIG.logicalWidth / rect.width;
+    const scaleY = CONFIG.logicalHeight / rect.height;
+    return {
+      x: (e.clientX - rect.left) * scaleX,
+      y: (e.clientY - rect.top) * scaleY
+    };
+  }
+
+  function getNodePosition(index) {
+    const cx = CONFIG.logicalWidth * 0.5;
+    const cy = CONFIG.logicalHeight * 0.5;
+    const a = state.nodes[index].angle;
+    return {
+      x: cx + Math.cos(a) * CONFIG.radii.socketRing,
+      y: cy + Math.sin(a) * CONFIG.radii.socketRing
+    };
+  }
+
+  function updateHoverState() {
+    if (!state.pointer.inside) {
+      state.pointer.hoveredNode = -1;
+      state.pointer.hoveredCenter = false;
+      canvas.style.cursor = "default";
+      return;
+    }
+
+    const cx = CONFIG.logicalWidth * 0.5;
+    const cy = CONFIG.logicalHeight * 0.5;
+    const px = state.pointer.x;
+    const py = state.pointer.y;
+
+    // Check central heliostat
+    const distCenter = Math.hypot(px - cx, py - cy);
+    state.pointer.hoveredCenter = distCenter <= CONFIG.radii.heliostatBezel;
+
+    // Check 12 perimeter sockets
+    let hitNode = -1;
+    if (!state.pointer.hoveredCenter) {
+      for (let i = 0; i < state.nodes.length; i++) {
+        const pos = getNodePosition(i);
+        if (Math.hypot(px - pos.x, py - pos.y) <= 22) {
+          hitNode = i;
+          break;
+        }
+      }
+    }
+    state.pointer.hoveredNode = hitNode;
+    canvas.style.cursor = (state.pointer.hoveredCenter || hitNode !== -1) ? "pointer" : "default";
+  }
+
+  function spawnRipple(x, y, color) {
+    state.ripples.push({ x, y, radius: 10, maxRadius: 48, alpha: 0.9, color });
+  }
+
+  function handleCanvasClick() {
+    const cx = CONFIG.logicalWidth * 0.5;
+    const cy = CONFIG.logicalHeight * 0.5;
+
+    if (state.pointer.hoveredCenter) {
+      state.heliostat.targetAngle += Math.PI / 6; // 30 deg step
+      spawnRipple(cx, cy, CONFIG.palette.brassLight);
+      return;
+    }
+
+    if (state.pointer.hoveredNode !== -1) {
+      const node = state.nodes[state.pointer.hoveredNode];
+      const pos = getNodePosition(node.index);
+      if (!node.active) {
+        node.active = true;
+      } else {
+        node.targetMirrorAngle += Math.PI / 6; // 30 deg rotation
+      }
+      spawnRipple(pos.x, pos.y, "#8ee2ff");
+    }
+  }
 
   function setupInput() {
     const moveKeys = new Set([
@@ -84,6 +181,31 @@
 
     window.addEventListener("blur", () => {
       state.keys.clear();
+      state.pointer.inside = false;
+      updateHoverState();
+    });
+
+    canvas.addEventListener("mousemove", (e) => {
+      const pos = getCanvasCoords(e);
+      state.pointer.x = pos.x;
+      state.pointer.y = pos.y;
+      state.pointer.inside = true;
+      updateHoverState();
+    });
+
+    canvas.addEventListener("mouseleave", () => {
+      state.pointer.inside = false;
+      updateHoverState();
+    });
+
+    canvas.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      const pos = getCanvasCoords(e);
+      state.pointer.x = pos.x;
+      state.pointer.y = pos.y;
+      state.pointer.inside = true;
+      updateHoverState();
+      handleCanvasClick();
     });
   }
 
@@ -792,9 +914,84 @@
     ctx.restore();
   }
 
+  function drawInteractiveNodes() {
+    for (let i = 0; i < state.nodes.length; i++) {
+      const node = state.nodes[i];
+      const pos = getNodePosition(i);
+      const hovered = state.pointer.hoveredNode === i;
+
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+
+      if (hovered) {
+        ctx.strokeStyle = "rgba(142, 226, 255, 0.85)";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 17, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      if (node.active) {
+        // Active brass mirror / reflector bar
+        ctx.save();
+        ctx.rotate(node.mirrorAngle);
+        ctx.fillStyle = "rgba(142, 226, 255, 0.22)";
+        ctx.beginPath();
+        ctx.arc(0, 0, 13, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = CONFIG.palette.brassLight;
+        ctx.lineWidth = 4;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(-11, 0);
+        ctx.lineTo(11, 0);
+        ctx.stroke();
+
+        ctx.strokeStyle = "#d9f4ff";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-9, -1.2);
+        ctx.lineTo(9, -1.2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  function drawRipples() {
+    for (const r of state.ripples) {
+      ctx.save();
+      ctx.globalAlpha = r.alpha;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   function update(dt) {
     state.time += dt;
     updatePlayer(dt);
+
+    // Smoothly interpolate heliostat & node rotations
+    state.heliostat.angle += (state.heliostat.targetAngle - state.heliostat.angle) * Math.min(1, dt * 10);
+    for (const node of state.nodes) {
+      node.mirrorAngle += (node.targetMirrorAngle - node.mirrorAngle) * Math.min(1, dt * 12);
+    }
+
+    // Update click ripples
+    for (let i = state.ripples.length - 1; i >= 0; i--) {
+      const r = state.ripples[i];
+      r.radius += 110 * dt;
+      r.alpha -= 2.1 * dt;
+      if (r.alpha <= 0) state.ripples.splice(i, 1);
+    }
+
     for (const mote of state.motes) {
       mote.y += mote.speedY * dt;
       if (mote.y < -12) {
@@ -817,8 +1014,38 @@
     const borderPulse = 0.08 + 0.06 * Math.sin(state.time * 1.1);
     drawGlowingRing(ctx, cx, cy, CONFIG.radii.windowOuter, CONFIG.palette.brassLight, 1.5, 10, borderPulse);
 
+    // Interactive heliostat perimeter nodes
+    drawInteractiveNodes();
+
     // Central heliostat mechanism
     drawHeliostat(cx, cy, state.time);
+
+    // Hover ring and pointer cue on central heliostat
+    if (state.pointer.hoveredCenter) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(227, 192, 114, 0.85)";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, CONFIG.radii.heliostatBezel + 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Heliostat directional pointer arrow
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(state.heliostat.angle);
+    ctx.fillStyle = "rgba(255, 240, 190, 0.92)";
+    ctx.beginPath();
+    ctx.moveTo(CONFIG.radii.heliostatCore + 18, 0);
+    ctx.lineTo(CONFIG.radii.heliostatCore + 4, -7);
+    ctx.lineTo(CONFIG.radii.heliostatCore + 4, 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Click feedback ripples
+    drawRipples();
 
     // Playable explorer character
     drawPlayer(state.time);
@@ -845,7 +1072,7 @@
     ctx.textBaseline = "bottom";
     ctx.fillStyle = "rgba(182, 198, 228, 0.52)";
     ctx.font = "500 12px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText("WASD / Arrow Keys to Move", cx, h - 18);
+    ctx.fillText("WASD / Arrows to Move  ·  Click Heliostat or Nodes to Rotate", cx, h - 18);
     ctx.restore();
   }
 

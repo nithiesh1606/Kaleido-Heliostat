@@ -249,31 +249,95 @@
       "KeyW", "KeyA", "KeyS", "KeyD"
     ]);
 
+    function loadLevel(num) {
+      state.dayProgress = 0;
+      state.dayComplete = false;
+      state.losingLight = false;
+      state.levelElapsed = 0;
+      state.beamSegments = [];
+      state.beamHits = [];
+      state.beamParticles = [];
+      state.ripples = [];
+      state.player.x = 640;
+      state.player.y = 360 + 185;
+      state.player.vx = 0;
+      state.player.vy = 0;
+      state.heliostat.angle = -Math.PI / 2;
+      state.heliostat.targetAngle = -Math.PI / 2;
+
+      for (const t of state.tiles) {
+        t.state = "intact";
+        t.crumbleTimer = 0;
+      }
+
+      if (num === 2) {
+        state.level = {
+          number: 2,
+          name: "SHATTERED PRISM",
+          goalHint: "Compensate for misaligned axes & unstable floor tiles",
+          safeFloor: false
+        };
+        state.tutorial.done = true;
+        state.shards = [
+          { x: 640, y: 153, angle: Math.PI / 4, targetAngle: Math.PI / 4, halfLen: 26, hit: false },
+          { x: 820, y: 256, angle: -Math.PI / 6, targetAngle: -Math.PI / 6, halfLen: 26, hit: false },
+          { x: 820, y: 464, angle: Math.PI / 3, targetAngle: Math.PI / 3, halfLen: 26, hit: false },
+          { x: 640, y: 567, angle: -Math.PI / 4, targetAngle: -Math.PI / 4, halfLen: 26, hit: false },
+          { x: 460, y: 464, angle: Math.PI / 6, targetAngle: Math.PI / 6, halfLen: 26, hit: false },
+          { x: 460, y: 256, angle: -Math.PI / 3, targetAngle: -Math.PI / 3, halfLen: 26, hit: false }
+        ];
+        state.collectors = [
+          { id: "A", angle: -Math.PI / 2, speed: 0.14, trackRadius: 290, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#8ee2ff" },
+          { id: "B", angle: Math.PI / 6, speed: -0.12, trackRadius: 262, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#ffd27a" },
+          { id: "C", angle: (5 * Math.PI) / 6, speed: 0.10, trackRadius: 234, radius: 17, charge: 0, illuminationTime: 0, goalTime: 10, hit: false, state: "unlit", color: "#9ef5c2" }
+        ];
+        state.symmetryAxes = [
+          { angle: -Math.PI / 2, misalign: 0, label: "ALIGNED", color: "rgba(227, 192, 114, 0.34)" },
+          { angle: -Math.PI / 2 + Math.PI / 3, misalign: 0.21, label: "+12°", color: "rgba(255, 116, 108, 0.52)" },
+          { angle: -Math.PI / 2 + (2 * Math.PI) / 3, misalign: -0.26, label: "-15°", color: "rgba(198, 128, 255, 0.52)" }
+        ];
+      } else {
+        state.level = {
+          number: 1,
+          name: "GUIDED STARTER",
+          goalHint: "Rotate or drag shards to illuminate the moving collector",
+          safeFloor: true
+        };
+        state.tutorial.step = 0;
+        state.tutorial.done = false;
+        state.tutorial.rotatedShard = false;
+        state.tutorial.startX = state.player.x;
+        state.tutorial.startY = state.player.y;
+        state.shards = [
+          { x: 640, y: 170, angle: Math.PI / 4, targetAngle: Math.PI / 4, halfLen: 28, hit: false },
+          { x: 810, y: 360, angle: Math.PI / 2, targetAngle: Math.PI / 2, halfLen: 28, hit: false },
+          { x: 470, y: 360, angle: Math.PI / 2, targetAngle: Math.PI / 2, halfLen: 28, hit: false }
+        ];
+        state.collectors = [
+          { id: "A", angle: -Math.PI / 2, speed: 0.07, trackRadius: 290, radius: 18, charge: 0, illuminationTime: 0, goalTime: 8, hit: false, state: "unlit", color: "#8ee2ff" }
+        ];
+        state.symmetryAxes = [
+          { angle: -Math.PI / 2, misalign: 0, label: "ALIGNED", color: "rgba(227, 192, 114, 0.34)" },
+          { angle: 0, misalign: 0, label: "ALIGNED", color: "rgba(142, 226, 255, 0.24)" }
+        ];
+      }
+
+      spawnRipple(CONFIG.logicalWidth * 0.5, CONFIG.logicalHeight * 0.5, CONFIG.palette.brassLight);
+    }
+
     window.addEventListener("keydown", (e) => {
       if (moveKeys.has(e.code)) {
         e.preventDefault();
         state.keys.add(e.code);
       }
       if (e.code === "KeyR") {
-        for (const col of state.collectors) {
-          col.charge = 0;
-          col.illuminationTime = 0;
-          col.state = "unlit";
-        }
-        state.dayProgress = 0;
-        state.dayComplete = false;
-        state.losingLight = false;
-        state.levelElapsed = 0;
-        state.tutorial.step = 0;
-        state.tutorial.done = false;
-        state.tutorial.rotatedShard = false;
-        state.tutorial.startX = state.player.x;
-        state.tutorial.startY = state.player.y;
-        for (const t of state.tiles) {
-          t.state = "intact";
-          t.crumbleTimer = 0;
-        }
-        spawnRipple(CONFIG.logicalWidth * 0.5, CONFIG.logicalHeight * 0.5, CONFIG.palette.brassLight);
+        loadLevel(state.level.number);
+      } else if (e.code === "Digit1") {
+        loadLevel(1);
+      } else if (e.code === "Digit2") {
+        loadLevel(2);
+      } else if ((e.code === "Enter" || e.code === "KeyN") && state.dayComplete && state.level.number === 1) {
+        loadLevel(2);
       }
     });
 
@@ -2122,14 +2186,17 @@
 
       ctx.fillStyle = "rgba(227, 192, 114, 0.82)";
       ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillText("Press R to Replay Level 1", cx, cardY + 108);
+      const nextPrompt = state.level.number === 1
+        ? "Press Enter / N for Level 2  ·  R to Replay"
+        : "Press R to Replay  ·  1 for Level 1";
+      ctx.fillText(nextPrompt, cx, cardY + 108);
     }
 
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
     ctx.fillStyle = "rgba(182, 198, 228, 0.56)";
     ctx.font = "500 12px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText("WASD/Arrows: Move  ·  Drag Shards: Reposition  ·  Click / Wheel: Rotate  ·  R: Reset", cx, h - 18);
+    ctx.fillText("WASD/Arrows: Move  ·  Drag: Reposition  ·  Click/Wheel: Rotate  ·  1/2: Level  ·  R: Reset", cx, h - 18);
     ctx.restore();
   }
 

@@ -46,6 +46,10 @@
   const bgCanvas = document.createElement("canvas");
   const bgCtx = bgCanvas.getContext("2d");
 
+  let audioContext = null;
+  let audioMaster = null;
+  const pendingAudioSounds = [];
+
   const state = {
     time: 0,
     lastTimestamp: 0,
@@ -90,8 +94,12 @@
     ],
     dayProgress: 0,
     dayComplete: false,
+    dayFailed: false,
     losingLight: false,
     levelElapsed: 0,
+    screenShake: 0,
+    screenFlash: 0,
+    screenFlashColor: "#fff2c2",
     tiles: Array.from({ length: 12 }, (_, i) => {
       const step = (Math.PI * 2) / 12;
       return {
@@ -143,6 +151,99 @@
       x: (e.clientX - rect.left) * scaleX,
       y: (e.clientY - rect.top) * scaleY
     };
+  }
+
+  function unlockAudio() {
+    const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextConstructor) return;
+
+    if (!audioContext) {
+      audioContext = new AudioContextConstructor();
+      audioMaster = audioContext.createGain();
+      audioMaster.gain.value = 0.18;
+      audioMaster.connect(audioContext.destination);
+    }
+
+    if (audioContext.state === "suspended") {
+      audioContext.resume().then(() => {
+        for (const sound of pendingAudioSounds.splice(0)) playGameSound(sound);
+      }).catch((error) => {
+        console.error("Unable to resume game audio", error);
+      });
+    }
+  }
+
+  function playTone(frequency, endFrequency, duration, volume, type = "sine", delay = 0) {
+    if (!audioContext || audioContext.state !== "running") return;
+
+    const start = audioContext.currentTime + delay;
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    oscillator.type = type;
+    oscillator.frequency.setValueAtTime(frequency, start);
+    oscillator.frequency.exponentialRampToValueAtTime(Math.max(1, endFrequency), start + duration);
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(volume, start + Math.min(0.015, duration * 0.2));
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    oscillator.connect(gain);
+    gain.connect(audioMaster);
+    oscillator.start(start);
+    oscillator.stop(start + duration + 0.01);
+  }
+
+  function playNoise(duration, volume, cutoff) {
+    if (!audioContext || audioContext.state !== "running") return;
+
+    const length = Math.ceil(audioContext.sampleRate * duration);
+    const buffer = audioContext.createBuffer(1, length, audioContext.sampleRate);
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      samples[i] = (Math.random() * 2 - 1) * (1 - i / length);
+    }
+
+    const source = audioContext.createBufferSource();
+    const filter = audioContext.createBiquadFilter();
+    const gain = audioContext.createGain();
+    source.buffer = buffer;
+    filter.type = "lowpass";
+    filter.frequency.value = cutoff;
+    gain.gain.setValueAtTime(volume, audioContext.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, audioContext.currentTime + duration);
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(audioMaster);
+    source.start();
+    source.stop(audioContext.currentTime + duration);
+  }
+
+  function playGameSound(name) {
+    if (!audioContext) return;
+    if (audioContext.state !== "running") {
+      if (pendingAudioSounds.length < 8) pendingAudioSounds.push(name);
+      return;
+    }
+
+    if (name === "rotate") {
+      playTone(440, 680, 0.09, 0.12, "triangle");
+    } else if (name === "beam") {
+      playTone(620, 920, 0.18, 0.1);
+    } else if (name === "collector") {
+      playTone(660, 880, 0.38, 0.11);
+      playTone(990, 1320, 0.32, 0.055, "sine", 0.1);
+    } else if (name === "crack") {
+      playNoise(0.13, 0.12, 1500);
+      playTone(190, 95, 0.17, 0.08, "triangle");
+    } else if (name === "collapse") {
+      playNoise(0.28, 0.18, 620);
+      playTone(105, 42, 0.34, 0.12, "triangle");
+    } else if (name === "victory") {
+      playTone(523, 659, 0.42, 0.1, "sine");
+      playTone(659, 784, 0.44, 0.1, "sine", 0.14);
+      playTone(784, 1047, 0.62, 0.12, "sine", 0.28);
+    } else if (name === "defeat") {
+      playNoise(0.42, 0.15, 380);
+      playTone(260, 72, 0.72, 0.14, "triangle");
+    }
   }
 
   function getNodePosition(index) {
@@ -213,6 +314,41 @@
     state.ripples.push({ x, y, radius: 10, maxRadius: 48, alpha: 0.9, color });
   }
 
+  function getTileCenter(tile) {
+    const midA = (tile.a0 + tile.a1) * 0.5;
+    const midR = (tile.rInner + tile.rOuter) * 0.5;
+    return {
+      x: CONFIG.logicalWidth * 0.5 + Math.cos(midA) * midR,
+      y: CONFIG.logicalHeight * 0.5 + Math.sin(midA) * midR
+    };
+  }
+
+  function triggerDefeat(x, y) {
+    if (state.dayFailed || state.dayComplete) return;
+
+    state.dayFailed = true;
+    state.player.vx = 0;
+    state.player.vy = 0;
+    state.keys.clear();
+    state.beamSegments = [];
+    state.beamHits = [];
+    state.screenShake = 8;
+    state.screenFlash = 1;
+    state.screenFlashColor = "#ff625c";
+    spawnRipple(x, y, "rgba(255, 98, 92, 0.92)");
+    spawnBeamParticles(x, y, "defeat", 18);
+    playGameSound("defeat");
+  }
+
+  function updateRipples(dt) {
+    for (let i = state.ripples.length - 1; i >= 0; i--) {
+      const ripple = state.ripples[i];
+      ripple.radius += 110 * dt;
+      ripple.alpha -= 2.1 * dt;
+      if (ripple.alpha <= 0) state.ripples.splice(i, 1);
+    }
+  }
+
   function handleCanvasClick(button = 0) {
     const cx = CONFIG.logicalWidth * 0.5;
     const cy = CONFIG.logicalHeight * 0.5;
@@ -221,6 +357,7 @@
     if (state.pointer.hoveredCenter) {
       state.heliostat.targetAngle += dir * (Math.PI / 6); // 30 deg step
       spawnRipple(cx, cy, CONFIG.palette.brassLight);
+      playGameSound("rotate");
       return;
     }
 
@@ -229,6 +366,7 @@
       shard.targetAngle += dir * (Math.PI / 12); // 15 deg step
       state.tutorial.rotatedShard = true;
       spawnRipple(shard.x, shard.y, "#ffd27a");
+      playGameSound("rotate");
       return;
     }
 
@@ -253,8 +391,11 @@
     function loadLevel(num) {
       state.dayProgress = 0;
       state.dayComplete = false;
+      state.dayFailed = false;
       state.losingLight = false;
       state.levelElapsed = 0;
+      state.screenShake = 0;
+      state.screenFlash = 0;
       state.beamSegments = [];
       state.beamHits = [];
       state.beamParticles = [];
@@ -277,7 +418,7 @@
         state.level = {
           number: 2,
           name: "SHATTERED PRISM",
-          goalHint: "Collectors orbit faster · axes drift ±2° · floor tiles collapse in 2s",
+          goalHint: "Fast orbits · axes drift ±2° · vacate cracked tiles in 2s or fall",
           safeFloor: false
         };
         state.tutorial.done = true;
@@ -328,6 +469,7 @@
     }
 
     window.addEventListener("keydown", (e) => {
+      unlockAudio();
       if (moveKeys.has(e.code)) {
         e.preventDefault();
         state.keys.add(e.code);
@@ -402,6 +544,7 @@
     });
 
     canvas.addEventListener("mousedown", (e) => {
+      unlockAudio();
       const pos = getCanvasCoords(e);
       state.pointer.x = pos.x;
       state.pointer.y = pos.y;
@@ -433,20 +576,24 @@
           s.targetAngle += Math.PI / 12; // 15 deg click-to-rotate
           state.tutorial.rotatedShard = true;
           spawnRipple(s.x, s.y, "#ffd27a");
+          playGameSound("rotate");
         }
         updateHoverState();
       }
     });
 
     canvas.addEventListener("wheel", (e) => {
+      unlockAudio();
       if (state.pointer.hoveredShard !== -1) {
         e.preventDefault();
         const s = state.shards[state.pointer.hoveredShard];
         s.targetAngle += (e.deltaY > 0 ? 1 : -1) * (Math.PI / 12);
         state.tutorial.rotatedShard = true;
+        playGameSound("rotate");
       } else if (state.pointer.hoveredCenter) {
         e.preventDefault();
         state.heliostat.targetAngle += (e.deltaY > 0 ? 1 : -1) * (Math.PI / 12);
+        playGameSound("rotate");
       }
     }, { passive: false });
   }
@@ -1037,12 +1184,14 @@
         if (tile.crumbleTimer >= tile.crumbleDuration) {
           tile.state = "destroyed";
           tile.crumbleTimer = tile.crumbleDuration;
-          const midA = (tile.a0 + tile.a1) * 0.5;
-          const midR = (tile.rInner + tile.rOuter) * 0.5;
-          const tx = CONFIG.logicalWidth * 0.5 + Math.cos(midA) * midR;
-          const ty = CONFIG.logicalHeight * 0.5 + Math.sin(midA) * midR;
+          const { x: tx, y: ty } = getTileCenter(tile);
           spawnRipple(tx, ty, "rgba(255, 116, 108, 0.85)");
-          spawnBeamParticles(tx, ty, "shard", 6);
+          spawnBeamParticles(tx, ty, "fracture", 12);
+          state.screenShake = Math.max(state.screenShake, 2.5);
+          playGameSound("collapse");
+          if (getTileAt(state.player.x, state.player.y) === tile) {
+            triggerDefeat(tx, ty);
+          }
         }
       }
     }
@@ -1201,6 +1350,11 @@
       } else if (tile.state === "intact" && !state.level.safeFloor) {
         tile.state = "crumbling";
         tile.crumbleTimer = 0;
+        const { x: tx, y: ty } = getTileCenter(tile);
+        spawnRipple(tx, ty, "rgba(255, 178, 122, 0.58)");
+        spawnBeamParticles(tx, ty, "fracture", 6);
+        state.screenShake = Math.max(state.screenShake, 0.8);
+        playGameSound("crack");
       }
     }
   }
@@ -1589,15 +1743,22 @@
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = (type === "collector" ? 55 : 32) + Math.random() * 55;
+      const life = type === "defeat" ? 0.6 + Math.random() * 0.5 : 0.35 + Math.random() * 0.45;
       state.beamParticles.push({
         x,
         y,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
         radius: 1.2 + Math.random() * 2,
-        life: 0.35 + Math.random() * 0.45,
-        maxLife: 0.8,
-        color: type === "collector" ? "#9ef5ff" : "#ffd884"
+        life,
+        maxLife: life,
+        color: type === "collector"
+          ? "#9ef5ff"
+          : type === "defeat"
+            ? "#ff8178"
+            : type === "fracture"
+              ? "#ffb17f"
+              : "#ffd884"
       });
     }
   }
@@ -1672,7 +1833,7 @@
   }
 
   function drawBeams() {
-    if (state.beamSegments.length === 0) return;
+    if (state.beamSegments.length === 0 && state.beamParticles.length === 0) return;
 
     const flicker = 0.92 + 0.08 * Math.sin(state.time * 11.5);
 
@@ -1768,8 +1929,12 @@
     // Spark particles emitted from shard bounces and collector hits
     for (const p of state.beamParticles) {
       const alpha = Math.max(0, p.life / p.maxLife);
-      ctx.globalAlpha = alpha;
+      ctx.globalAlpha = alpha * 0.22;
       ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.radius * 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = alpha;
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
       ctx.fill();
@@ -1999,8 +2164,21 @@
 
   function update(dt) {
     state.time += dt;
+    state.screenShake = Math.max(0, state.screenShake - dt * 18);
+    state.screenFlash = Math.max(0, state.screenFlash - dt * 1.8);
+    if (state.dayFailed) {
+      updateBeamParticles(dt);
+      updateRipples(dt);
+      return;
+    }
+
     updatePlayer(dt);
     updateTiles(dt);
+    if (state.dayFailed) {
+      updateBeamParticles(dt);
+      updateRipples(dt);
+      return;
+    }
     updateTutorial();
 
     // Smoothly interpolate heliostat, nodes, and shard rotations
@@ -2018,7 +2196,17 @@
     }
 
     // Trace real-time light beam reflections
+    const previousShardHits = state.shards.map((shard) => shard.hit);
     traceLightBeam();
+    let beamActivated = false;
+    for (let i = 0; i < state.shards.length; i++) {
+      if (state.shards[i].hit && !previousShardHits[i]) {
+        const shard = state.shards[i];
+        spawnBeamParticles(shard.x, shard.y, "shard", 4);
+        beamActivated = true;
+      }
+    }
+    if (beamActivated) playGameSound("beam");
     updateBeamParticles(dt);
 
     if (!state.dayComplete) {
@@ -2057,7 +2245,10 @@
       if (prevState !== "illuminated" && col.state === "illuminated") {
         const pos = getCollectorPos(col);
         spawnRipple(pos.x, pos.y, "#fff2c2");
-        spawnBeamParticles(pos.x, pos.y, "collector", 8);
+        spawnBeamParticles(pos.x, pos.y, "collector", 14);
+        state.screenFlash = Math.max(state.screenFlash, 0.42);
+        state.screenFlashColor = "#b8f5ff";
+        playGameSound("collector");
       }
 
       totalProgress += col.illuminationTime / col.goalTime;
@@ -2068,15 +2259,14 @@
     if (state.dayProgress >= 1 && !state.dayComplete) {
       state.dayComplete = true;
       spawnRipple(CONFIG.logicalWidth * 0.5, CONFIG.logicalHeight * 0.5, "#fff2c2");
+      spawnBeamParticles(CONFIG.logicalWidth * 0.5, CONFIG.logicalHeight * 0.5, "collector", 24);
+      state.screenShake = Math.max(state.screenShake, 1.5);
+      state.screenFlash = 1;
+      state.screenFlashColor = "#ffe6a8";
+      playGameSound("victory");
     }
 
-    // Update click ripples
-    for (let i = state.ripples.length - 1; i >= 0; i--) {
-      const r = state.ripples[i];
-      r.radius += 110 * dt;
-      r.alpha -= 2.1 * dt;
-      if (r.alpha <= 0) state.ripples.splice(i, 1);
-    }
+    updateRipples(dt);
 
     for (const mote of state.motes) {
       mote.y += mote.speedY * dt;
@@ -2095,6 +2285,13 @@
 
     ctx.clearRect(0, 0, w, h);
     ctx.drawImage(bgCanvas, 0, 0);
+    ctx.save();
+    if (state.screenShake > 0) {
+      ctx.translate(
+        (Math.random() - 0.5) * state.screenShake,
+        (Math.random() - 0.5) * state.screenShake
+      );
+    }
 
     // Subtle pulsing highlight on outer rose window border
     const borderPulse = 0.08 + 0.06 * Math.sin(state.time * 1.1);
@@ -2168,6 +2365,15 @@
       ctx.beginPath();
       ctx.arc(mx, mote.y, mote.radius, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    ctx.restore();
+    if (state.screenFlash > 0) {
+      ctx.save();
+      ctx.globalAlpha = state.screenFlash * 0.16;
+      ctx.fillStyle = state.screenFlashColor;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
     }
 
     // Stained-glass HUD panels sit in the outer margins around the playfield.
@@ -2358,6 +2564,37 @@
         ? "Press Enter / N for Level 2  ·  R to Replay"
         : "Press R to Replay  ·  1 for Level 1";
       ctx.fillText(nextPrompt, cx, cardY + 108);
+    } else if (state.dayFailed) {
+      const cardW = 340;
+      const cardH = 128;
+      const cardX = cx - cardW * 0.5;
+      const cardY = cy - cardH * 0.5;
+
+      ctx.fillStyle = "rgba(18, 7, 14, 0.92)";
+      ctx.strokeStyle = "rgba(255, 116, 108, 0.9)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(cardX, cardY, cardW, cardH, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(255, 178, 154, 0.94)";
+      ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText(`LEVEL ${state.level.number}  ·  ${state.level.name}`, cx, cardY + 26);
+
+      ctx.fillStyle = "#fff0e8";
+      ctx.font = "700 22px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText("THE GLASS HAS FALLEN", cx, cardY + 56);
+
+      ctx.fillStyle = "rgba(255, 198, 188, 0.86)";
+      ctx.font = "500 12px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText("A floor tile collapsed beneath you", cx, cardY + 84);
+
+      ctx.fillStyle = "rgba(255, 178, 154, 0.82)";
+      ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText("Press R to replay  ·  1/2 to switch level", cx, cardY + 108);
     }
 
     ctx.textAlign = "center";

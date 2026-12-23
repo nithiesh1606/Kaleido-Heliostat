@@ -73,6 +73,13 @@
       goalHint: "Rotate or drag shards to illuminate the moving collector",
       safeFloor: true
     },
+    tutorial: {
+      step: 0, // 0: move, 1: rotate shard, 2: bounce beam, 3: hit collector, 4: complete
+      done: false,
+      startX: 640,
+      startY: 545,
+      rotatedShard: false
+    },
     shards: [
       { x: 640, y: 170, angle: Math.PI / 4, targetAngle: Math.PI / 4, halfLen: 28, hit: false },
       { x: 810, y: 360, angle: Math.PI / 2, targetAngle: Math.PI / 2, halfLen: 28, hit: false },
@@ -218,6 +225,7 @@
     if (state.pointer.hoveredShard !== -1) {
       const shard = state.shards[state.pointer.hoveredShard];
       shard.targetAngle += dir * (Math.PI / 12); // 15 deg step
+      state.tutorial.rotatedShard = true;
       spawnRipple(shard.x, shard.y, "#ffd27a");
       return;
     }
@@ -254,6 +262,11 @@
         state.dayProgress = 0;
         state.dayComplete = false;
         state.losingLight = false;
+        state.tutorial.step = 0;
+        state.tutorial.done = false;
+        state.tutorial.rotatedShard = false;
+        state.tutorial.startX = state.player.x;
+        state.tutorial.startY = state.player.y;
         for (const t of state.tiles) {
           t.state = "intact";
           t.crumbleTimer = 0;
@@ -350,6 +363,7 @@
         if (!moved && e.button === 0) {
           const s = state.shards[idx];
           s.targetAngle += Math.PI / 12; // 15 deg click-to-rotate
+          state.tutorial.rotatedShard = true;
           spawnRipple(s.x, s.y, "#ffd27a");
         }
         updateHoverState();
@@ -361,6 +375,7 @@
         e.preventDefault();
         const s = state.shards[state.pointer.hoveredShard];
         s.targetAngle += (e.deltaY > 0 ? 1 : -1) * (Math.PI / 12);
+        state.tutorial.rotatedShard = true;
       } else if (state.pointer.hoveredCenter) {
         e.preventDefault();
         state.heliostat.targetAngle += (e.deltaY > 0 ? 1 : -1) * (Math.PI / 12);
@@ -1721,10 +1736,105 @@
     }
   }
 
+  function updateTutorial() {
+    if (state.level.number !== 1 || state.tutorial.done) return;
+    const tut = state.tutorial;
+    if (tut.step === 0) {
+      const movedDist = Math.hypot(state.player.x - tut.startX, state.player.y - tut.startY);
+      if (movedDist > 36) tut.step = 1;
+    } else if (tut.step === 1) {
+      if (tut.rotatedShard) tut.step = 2;
+    } else if (tut.step === 2) {
+      if (state.beamSegments.length >= 2) tut.step = 3;
+    } else if (tut.step === 3) {
+      if (state.collectors.some((c) => c.hit)) tut.step = 4;
+    } else if (tut.step === 4) {
+      if (state.dayComplete) tut.done = true;
+    }
+  }
+
+  function drawTutorialOverlay(time) {
+    if (state.level.number !== 1 || state.tutorial.done) return;
+    const tut = state.tutorial;
+    const cx = CONFIG.logicalWidth * 0.5;
+    const cy = CONFIG.logicalHeight * 0.5;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 4.5);
+
+    const messages = [
+      "Step 1/5: Move the explorer with WASD or Arrow Keys",
+      "Step 2/5: Click or scroll a reflective shard to rotate it",
+      "Step 3/5: Drag a shard or click the heliostat to reflect light",
+      "Step 4/5: Guide the reflected beam onto the moving collector",
+      "Step 5/5: Hold illumination to complete the All-Day goal"
+    ];
+
+    // Visual target highlight ring
+    let hx = null;
+    let hy = null;
+    let hr = 32;
+    let hc = "rgba(142, 226, 255, 0.78)";
+
+    if (tut.step === 0) {
+      hx = state.player.x;
+      hy = state.player.y;
+      hr = 28 + pulse * 6;
+    } else if (tut.step === 1 && state.shards.length > 0) {
+      hx = state.shards[0].x;
+      hy = state.shards[0].y;
+      hr = 38 + pulse * 6;
+      hc = "rgba(255, 210, 122, 0.82)";
+    } else if (tut.step === 2) {
+      hx = cx;
+      hy = cy;
+      hr = CONFIG.radii.heliostatBezel + 10 + pulse * 5;
+      hc = "rgba(255, 210, 122, 0.72)";
+    } else if (tut.step === 3 && state.collectors.length > 0) {
+      const cpos = getCollectorPos(state.collectors[0]);
+      hx = cpos.x;
+      hy = cpos.y;
+      hr = state.collectors[0].radius + 14 + pulse * 6;
+    }
+
+    if (hx !== null) {
+      ctx.save();
+      ctx.strokeStyle = hc;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.arc(hx, hy, hr, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Compact contextual instruction pill above the bottom hint
+    const msg = messages[tut.step] || "";
+    const pillW = Math.min(540, Math.max(320, msg.length * 7.2 + 32));
+    const pillX = cx - pillW * 0.5;
+    const pillY = CONFIG.logicalHeight - 68;
+
+    ctx.save();
+    ctx.fillStyle = "rgba(8, 12, 22, 0.86)";
+    ctx.strokeStyle = "rgba(142, 226, 255, 0.52)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, 30, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#eaf4ff";
+    ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(msg, cx, pillY + 15);
+    ctx.restore();
+  }
+
   function update(dt) {
     state.time += dt;
     updatePlayer(dt);
     updateTiles(dt);
+    updateTutorial();
 
     // Smoothly interpolate heliostat, nodes, and shard rotations
     state.heliostat.angle += (state.heliostat.targetAngle - state.heliostat.angle) * Math.min(1, dt * 10);
@@ -1870,6 +1980,9 @@
 
     // Playable explorer character
     drawPlayer(state.time);
+
+    // Interactive Level 1 tutorial highlights & contextual prompt
+    drawTutorialOverlay(state.time);
 
     // Ambient floating dust motes
     for (const mote of state.motes) {

@@ -108,6 +108,7 @@
     beamSegments: [],
     beamHits: [],
     beamParticles: [],
+    lanePaths: [[], []],
     symmetryAxes: [
       { angle: -Math.PI / 2, misalign: 0, label: "ALIGNED", color: "rgba(227, 192, 114, 0.34)" },
       { angle: 0, misalign: 0, label: "ALIGNED", color: "rgba(142, 226, 255, 0.24)" }
@@ -257,6 +258,7 @@
       state.beamSegments = [];
       state.beamHits = [];
       state.beamParticles = [];
+      state.lanePaths = [[], []];
       state.ripples = [];
       state.player.x = 640;
       state.player.y = 360 + 185;
@@ -275,7 +277,7 @@
         state.level = {
           number: 2,
           name: "SHATTERED PRISM",
-          goalHint: "Align both split lanes · Light A & B simultaneously",
+          goalHint: "Lane I → A: 1 bounce · Lane II → B: 2 bounces · compensate +12° / −15° axes",
           safeFloor: false
         };
         state.tutorial.done = true;
@@ -1425,7 +1427,10 @@
       ? [state.heliostat.angle, state.heliostat.angle + Math.PI]
       : [state.heliostat.angle];
 
-    for (const startAngle of emitAngles) {
+    state.lanePaths = emitAngles.map(() => []);
+    for (let laneIndex = 0; laneIndex < emitAngles.length; laneIndex++) {
+      const startAngle = emitAngles[laneIndex];
+      const lanePath = state.lanePaths[laneIndex];
       let dx = Math.cos(startAngle);
       let dy = Math.sin(startAngle);
       let ox = cx + dx * (CONFIG.radii.heliostatCore + 2);
@@ -1488,12 +1493,13 @@
 
         if (!hitPoint) break;
 
-        state.beamSegments.push({ x1: ox, y1: oy, x2: hitPoint.x, y2: hitPoint.y });
-        state.beamHits.push({ x: hitPoint.x, y: hitPoint.y, type: hitType });
+        state.beamSegments.push({ x1: ox, y1: oy, x2: hitPoint.x, y2: hitPoint.y, lane: laneIndex });
+        state.beamHits.push({ x: hitPoint.x, y: hitPoint.y, type: hitType, lane: laneIndex });
 
         if (hitType === "shard") {
           const shard = state.shards[hitIndex];
           shard.hit = true;
+          lanePath.push(hitIndex);
           const dot = dx * normal.x + dy * normal.y;
           let rdx = dx - 2 * dot * normal.x;
           let rdy = dy - 2 * dot * normal.y;
@@ -1520,7 +1526,10 @@
           oy = hitPoint.y;
           lastShard = hitIndex;
         } else if (hitType === "collector") {
-          state.collectors[hitIndex].hit = true;
+          const requiredBounces = laneIndex === 0 ? 1 : 2;
+          if (hitIndex === laneIndex && lanePath.length >= requiredBounces) {
+            state.collectors[hitIndex].hit = true;
+          }
           break;
         } else {
           break;
@@ -1664,6 +1673,18 @@
       ctx.lineTo(seg.x2, seg.y2);
     }
     ctx.stroke();
+
+    // Keep the two split routes visually distinct while they share the same glass.
+    for (const seg of state.beamSegments) {
+      ctx.strokeStyle = seg.lane === 0
+        ? "rgba(142, 226, 255, 0.78)"
+        : "rgba(255, 210, 122, 0.78)";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(seg.x1, seg.y1);
+      ctx.lineTo(seg.x2, seg.y2);
+      ctx.stroke();
+    }
 
     // Traveling photon pulses along each segment
     for (let sIdx = 0; sIdx < state.beamSegments.length; sIdx++) {
@@ -2116,6 +2137,21 @@
     ctx.fillStyle = "rgba(190, 206, 232, 0.62)";
     ctx.font = "400 11px 'Segoe UI', system-ui, sans-serif";
     ctx.fillText(state.level.goalHint, 26, 56);
+    if (state.level.number === 2) {
+      const routeText = (laneIndex, collectorId, requiredBounces) => {
+        const path = state.lanePaths[laneIndex];
+        const sequence = path.length
+          ? path.map((shardIndex) => `S${shardIndex + 1}`).join(" → ")
+          : "aim at a shard";
+        const ready = state.collectors[laneIndex].hit && path.length >= requiredBounces;
+        return `LANE ${laneIndex + 1}  ${sequence} → ${collectorId}  ${Math.min(path.length, requiredBounces)}/${requiredBounces}${ready ? " · READY" : ""}`;
+      };
+      ctx.font = "500 10px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "rgba(142, 226, 255, 0.82)";
+      ctx.fillText(routeText(0, "A", 1), 26, 73);
+      ctx.fillStyle = "rgba(255, 210, 122, 0.82)";
+      ctx.fillText(routeText(1, "B", 2), 26, 87);
+    }
 
     // All-day illumination HUD (top-right)
     const panelW = 216;

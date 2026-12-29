@@ -148,6 +148,157 @@
   const INTERACT_DISTANCE_RATIO = 0.22;
   const ROTATE_STEP = Math.PI / 8; // 22.5 degrees per rotation
 
+  // Moving light collectors with patrol paths and detection areas
+  const DEFAULT_COLLECTORS = [
+    { id: "c1", label: "East", baseX: 0.62, baseY: 0, ampX: 0, ampY: 0.14, speed: 0.9, phase: 0, detectR: 0.085, color: "#2ab38a" },
+    { id: "c2", label: "South", baseX: 0, baseY: 0.62, ampX: 0.14, ampY: 0, speed: 0.75, phase: 1.4, detectR: 0.085, color: "#4d88e8" },
+    { id: "c3", label: "West", baseX: -0.62, baseY: 0, ampX: 0, ampY: 0.14, speed: 0.85, phase: 2.8, detectR: 0.085, color: "#f0a93a" },
+  ];
+
+  let collectors = DEFAULT_COLLECTORS.map((c) => ({
+    ...c,
+    x: c.baseX,
+    y: c.baseY,
+    lit: false,
+    charge: 0,
+  }));
+
+  function resetCollectors() {
+    collectors = DEFAULT_COLLECTORS.map((c) => ({
+      ...c,
+      x: c.baseX,
+      y: c.baseY,
+      lit: false,
+      charge: 0,
+    }));
+  }
+
+  function pointToSegmentDistSq(px, py, ax, ay, bx, by) {
+    const abx = bx - ax;
+    const aby = by - ay;
+    const lenSq = abx * abx + aby * aby;
+    if (lenSq < 1e-6) return (px - ax) * (px - ax) + (py - ay) * (py - ay);
+    const t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq));
+    const cx = ax + abx * t;
+    const cy = ay + aby * t;
+    return (px - cx) * (px - cx) + (py - cy) * (py - cy);
+  }
+
+  function updateCollectors(dt, beamPoints) {
+    const r = state.radius;
+    let totalCharge = 0;
+
+    for (const c of collectors) {
+      // Smooth patrol motion
+      const offset = Math.sin(state.time * c.speed + c.phase);
+      c.x = c.baseX + c.ampX * offset;
+      c.y = c.baseY + c.ampY * offset;
+
+      const cx = c.x * r;
+      const cy = c.y * r;
+      const detectRadius = c.detectR * r;
+      const detectRadiusSq = detectRadius * detectRadius;
+
+      // Check if any light beam segment enters the detection area
+      let isLit = false;
+      for (let i = 0; i < beamPoints.length - 1; i++) {
+        const a = beamPoints[i];
+        const b = beamPoints[i + 1];
+        if (pointToSegmentDistSq(cx, cy, a.x, a.y, b.x, b.y) <= detectRadiusSq) {
+          isLit = true;
+          break;
+        }
+      }
+
+      c.lit = isLit;
+      if (isLit) {
+        c.charge = Math.min(1, c.charge + dt * 0.75);
+      } else {
+        c.charge = Math.max(0, c.charge - dt * 0.25);
+      }
+      totalCharge += c.charge;
+    }
+
+    const newLuminance = Math.round((totalCharge / collectors.length) * 100);
+    if (newLuminance !== state.luminance) {
+      state.luminance = newLuminance;
+      updateHUD();
+    }
+  }
+
+  function drawCollectors() {
+    const r = state.radius;
+
+    ctx.save();
+    ctx.translate(state.centerX, state.centerY);
+
+    for (const c of collectors) {
+      const cx = c.x * r;
+      const cy = c.y * r;
+      const detectR = c.detectR * r;
+      const coreR = Math.max(10, detectR * 0.42);
+      const isCharged = c.charge >= 0.99;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      // Detection area ring
+      ctx.beginPath();
+      ctx.arc(0, 0, detectR, 0, Math.PI * 2);
+      ctx.fillStyle = c.lit
+        ? "rgba(255, 224, 125, 0.22)"
+        : "rgba(20, 16, 30, 0.28)";
+      ctx.fill();
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = c.lit
+        ? "rgba(255, 236, 160, 0.95)"
+        : "rgba(244, 210, 139, 0.35)";
+      ctx.lineWidth = c.lit ? 2.2 : 1.4;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Charge progress arc around core
+      if (c.charge > 0) {
+        ctx.beginPath();
+        ctx.arc(0, 0, coreR + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * c.charge);
+        ctx.strokeStyle = isCharged ? "#fff6cc" : "#f4d28b";
+        ctx.lineWidth = 3.5;
+        ctx.stroke();
+      }
+
+      // Collector crystal core
+      const coreGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, coreR);
+      if (c.lit || isCharged) {
+        coreGrad.addColorStop(0, "#ffffff");
+        coreGrad.addColorStop(0.55, "#ffd666");
+        coreGrad.addColorStop(1, c.color);
+      } else {
+        coreGrad.addColorStop(0, "#64748b");
+        coreGrad.addColorStop(0.6, "#2c243d");
+        coreGrad.addColorStop(1, "#14101f");
+      }
+      ctx.beginPath();
+      ctx.arc(0, 0, coreR, 0, Math.PI * 2);
+      ctx.fillStyle = coreGrad;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = c.lit ? "#fff3c4" : "rgba(244, 210, 139, 0.45)";
+      ctx.stroke();
+
+      // Illumination status label below collector
+      const statusText = isCharged ? "LIT" : c.lit ? `${Math.round(c.charge * 100)}%` : "DARK";
+      ctx.font = "600 10px system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillStyle = isCharged ? "#fff5cc" : c.lit ? "#f4d28b" : "rgba(247, 241, 227, 0.65)";
+      ctx.fillText(statusText, 0, detectR + 4);
+
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
   // Sunbeam emitter entering from the top edge of the Solar Altar
   const EMITTER = {
     x: 0,
@@ -714,8 +865,7 @@
     return points;
   }
 
-  function drawLightBeam() {
-    const points = traceLightBeam();
+  function drawLightBeam(points) {
     if (points.length < 2) return;
 
     ctx.save();
@@ -898,10 +1048,14 @@
     state.time = timestamp * 0.001;
 
     updatePlayer(dt);
+    const beamPoints = traceLightBeam();
+    updateCollectors(dt, beamPoints);
+
     drawBackdrop();
     drawRoseWindow();
     drawChamber();
-    drawLightBeam();
+    drawCollectors();
+    drawLightBeam(beamPoints);
     drawMirrors();
     drawPlayer();
     requestAnimationFrame(render);
@@ -986,6 +1140,7 @@
     state.luminance = 0;
     resetPlayer();
     resetMirrors();
+    resetCollectors();
     updateHUD();
     startOverlay.classList.remove("is-hidden");
   });

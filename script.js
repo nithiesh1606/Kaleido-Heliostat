@@ -5,6 +5,11 @@
   const startOverlay = document.getElementById("startOverlay");
   const startButton = document.getElementById("startButton");
   const resetButton = document.getElementById("resetButton");
+  const victoryOverlay = document.getElementById("victoryOverlay");
+  const victoryKicker = document.getElementById("victoryKicker");
+  const victoryTitle = document.getElementById("victoryTitle");
+  const victoryText = document.getElementById("victoryText");
+  const nextLevelButton = document.getElementById("nextLevelButton");
   const levelDisplay = document.getElementById("levelDisplay");
   const scoreDisplay = document.getElementById("scoreDisplay");
 
@@ -37,9 +42,69 @@
     time: 0,
     lastFrame: 0,
     isPlaying: false,
+    levelComplete: false,
     level: 1,
     luminance: 0,
   };
+
+  const LEVELS = {
+    1: {
+      roman: "I",
+      mirrors: [
+        { id: "m1", x: 0, y: 0, angle: Math.PI / 8, targetAngle: -Math.PI / 4, halfLen: 0.095 },
+      ],
+      collectors: [
+        { id: "c1", label: "East", x1: 0.62, y1: -0.14, x2: 0.62, y2: 0.14, t: 0.5, dir: 1, speed: 0.3, detectR: 0.1, color: "#2ab38a" },
+      ],
+      unstableTiles: [],
+    },
+    2: {
+      roman: "II",
+      mirrors: [
+        { id: "m1", x: 0, y: -0.62, angle: Math.PI / 4, targetAngle: Math.PI / 4, halfLen: 0.085 },
+        { id: "m2", x: 0.62, y: 0, angle: 0, targetAngle: -Math.PI / 4, halfLen: 0.085 },
+        { id: "m3", x: 0, y: 0, angle: Math.PI / 3, targetAngle: -Math.PI / 4, halfLen: 0.085 },
+      ],
+      collectors: [
+        { id: "c1", label: "East", x1: 0.62, y1: -0.15, x2: 0.62, y2: 0.15, t: 0.2, dir: 1, speed: 0.42, detectR: 0.09, color: "#2ab38a" },
+        { id: "c2", label: "South", x1: -0.15, y1: 0.62, x2: 0.15, y2: 0.62, t: 0.8, dir: -1, speed: 0.36, detectR: 0.09, color: "#4d88e8" },
+      ],
+      unstableTiles: [
+        { id: "u1", x: 0, y: -0.34, w: 0.11, h: 0.11 },
+        { id: "u2", x: 0.34, y: 0, w: 0.11, h: 0.11 },
+        { id: "u3", x: 0, y: 0.34, w: 0.11, h: 0.11 },
+        { id: "u4", x: -0.34, y: 0, w: 0.11, h: 0.11 },
+      ],
+    },
+  };
+
+  function loadLevel(levelNum) {
+    const config = LEVELS[levelNum] || LEVELS[1];
+    state.level = LEVELS[levelNum] ? levelNum : 1;
+    state.levelComplete = false;
+    state.luminance = 0;
+
+    mirrors = config.mirrors.map((m) => ({ ...m, flash: 0 }));
+    ripples.length = 0;
+    collectors = config.collectors.map((c) => ({
+      ...c,
+      x: c.x1 + (c.x2 - c.x1) * c.t,
+      y: c.y1 + (c.y2 - c.y1) * c.t,
+      lit: false,
+      charge: 0,
+      spin: 0,
+      bouncePulse: 0,
+    }));
+    unstableTiles = config.unstableTiles.map((t) => ({
+      ...t,
+      state: "intact",
+      timer: UNSTABLE_COUNTDOWN,
+    }));
+
+    resetPlayer();
+    victoryOverlay.classList.add("is-hidden");
+    updateHUD();
+  }
 
   // Player position is stored relative to the rose window center
   const player = {
@@ -422,6 +487,19 @@
     if (newLuminance !== state.luminance) {
       state.luminance = newLuminance;
       updateHUD();
+    }
+
+    // Level completion condition: all collectors illuminated to 100%
+    if (state.isPlaying && !state.levelComplete && collectors.every((c) => c.charge >= 0.99)) {
+      state.levelComplete = true;
+      const hasNext = Boolean(LEVELS[state.level + 1]);
+      victoryKicker.textContent = `Chamber ${LEVELS[state.level]?.roman || state.level}`;
+      victoryTitle.textContent = hasNext ? "Sunlight Restored" : "All Chambers Illuminated";
+      victoryText.textContent = hasNext
+        ? "You aligned the mirror and illuminated the collector. Ready for the next chamber?"
+        : "You completed every chamber in the Kaleido Heliostat.";
+      nextLevelButton.textContent = hasNext ? `Proceed to Level ${state.level + 1}` : "Replay Level 1";
+      victoryOverlay.classList.remove("is-hidden");
     }
   }
 
@@ -1054,7 +1132,7 @@
   }
 
   function updateHUD() {
-    levelDisplay.textContent = state.level === 1 ? "I" : String(state.level);
+    levelDisplay.textContent = LEVELS[state.level]?.roman || String(state.level);
     scoreDisplay.textContent = `${state.luminance}%`;
   }
 
@@ -1573,14 +1651,15 @@
     startOverlay.classList.add("is-hidden");
   });
 
+  nextLevelButton.addEventListener("click", () => {
+    const next = LEVELS[state.level + 1] ? state.level + 1 : 1;
+    loadLevel(next);
+    state.isPlaying = true;
+  });
+
   resetButton.addEventListener("click", () => {
     state.isPlaying = false;
-    state.luminance = 0;
-    resetPlayer();
-    resetMirrors();
-    resetCollectors();
-    resetUnstableTiles();
-    updateHUD();
+    loadLevel(state.level);
     startOverlay.classList.remove("is-hidden");
   });
 

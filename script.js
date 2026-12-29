@@ -167,28 +167,32 @@
   // Visual ripple bursts triggered on mirror interaction
   const ripples = [];
 
-  // Moving light collectors with patrol paths and detection areas
+  // Moving light collectors with predefined tracks and endpoint reversal
   const DEFAULT_COLLECTORS = [
-    { id: "c1", label: "East", baseX: 0.62, baseY: 0, ampX: 0, ampY: 0.14, speed: 0.9, phase: 0, detectR: 0.085, color: "#2ab38a" },
-    { id: "c2", label: "South", baseX: 0, baseY: 0.62, ampX: 0.14, ampY: 0, speed: 0.75, phase: 1.4, detectR: 0.085, color: "#4d88e8" },
-    { id: "c3", label: "West", baseX: -0.62, baseY: 0, ampX: 0, ampY: 0.14, speed: 0.85, phase: 2.8, detectR: 0.085, color: "#f0a93a" },
+    { id: "c1", label: "East",  x1: 0.62, y1: -0.15, x2: 0.62, y2: 0.15, t: 0.1, dir: 1,  speed: 0.45, detectR: 0.085, color: "#2ab38a" },
+    { id: "c2", label: "South", x1: -0.15, y1: 0.62, x2: 0.15, y2: 0.62, t: 0.8, dir: -1, speed: 0.38, detectR: 0.085, color: "#4d88e8" },
+    { id: "c3", label: "West",  x1: -0.62, y1: -0.15, x2: -0.62, y2: 0.15, t: 0.5, dir: 1,  speed: 0.42, detectR: 0.085, color: "#f0a93a" },
   ];
 
   let collectors = DEFAULT_COLLECTORS.map((c) => ({
     ...c,
-    x: c.baseX,
-    y: c.baseY,
+    x: c.x1 + (c.x2 - c.x1) * c.t,
+    y: c.y1 + (c.y2 - c.y1) * c.t,
     lit: false,
     charge: 0,
+    spin: 0,
+    bouncePulse: 0,
   }));
 
   function resetCollectors() {
     collectors = DEFAULT_COLLECTORS.map((c) => ({
       ...c,
-      x: c.baseX,
-      y: c.baseY,
+      x: c.x1 + (c.x2 - c.x1) * c.t,
+      y: c.y1 + (c.y2 - c.y1) * c.t,
       lit: false,
       charge: 0,
+      spin: 0,
+      bouncePulse: 0,
     }));
   }
 
@@ -208,10 +212,22 @@
     let totalCharge = 0;
 
     for (const c of collectors) {
-      // Smooth patrol motion
-      const offset = Math.sin(state.time * c.speed + c.phase);
-      c.x = c.baseX + c.ampX * offset;
-      c.y = c.baseY + c.ampY * offset;
+      // Move along predefined track and reverse at endpoints
+      c.t += c.dir * c.speed * dt;
+      if (c.t >= 1) {
+        c.t = 1;
+        c.dir = -1;
+        c.bouncePulse = 1;
+      } else if (c.t <= 0) {
+        c.t = 0;
+        c.dir = 1;
+        c.bouncePulse = 1;
+      }
+
+      c.x = c.x1 + (c.x2 - c.x1) * c.t;
+      c.y = c.y1 + (c.y2 - c.y1) * c.t;
+      c.spin += dt * (c.lit ? 3.2 : 1.1) * c.dir;
+      if (c.bouncePulse > 0) c.bouncePulse = Math.max(0, c.bouncePulse - dt * 3);
 
       const cx = c.x * r;
       const cy = c.y * r;
@@ -251,6 +267,39 @@
     ctx.save();
     ctx.translate(state.centerX, state.centerY);
 
+    // Draw predefined collector tracks and endpoint bumpers first
+    for (const c of collectors) {
+      const ax = c.x1 * r;
+      const ay = c.y1 * r;
+      const bx = c.x2 * r;
+      const by = c.y2 * r;
+
+      // Recessed dark rail
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.strokeStyle = "rgba(10, 8, 16, 0.75)";
+      ctx.lineWidth = 8;
+      ctx.lineCap = "round";
+      ctx.stroke();
+
+      // Inner gold guide wire
+      ctx.strokeStyle = "rgba(244, 210, 139, 0.35)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Endpoint bumper nodes
+      for (const [ex, ey] of [[ax, ay], [bx, by]]) {
+        ctx.beginPath();
+        ctx.arc(ex, ey, 5, 0, Math.PI * 2);
+        ctx.fillStyle = c.bouncePulse > 0.1 ? "#fff3c4" : "#2d233d";
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = c.color;
+        ctx.stroke();
+      }
+    }
+
     for (const c of collectors) {
       const cx = c.x * r;
       const cy = c.y * r;
@@ -285,8 +334,23 @@
         ctx.stroke();
       }
 
-      // Collector crystal core
-      const coreGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, coreR);
+      // Rotating mechanical vane animation
+      ctx.save();
+      ctx.rotate(c.spin);
+      ctx.strokeStyle = c.lit ? "rgba(255, 240, 180, 0.9)" : "rgba(244, 210, 139, 0.5)";
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (coreR - 1), Math.sin(a) * (coreR - 1));
+        ctx.lineTo(Math.cos(a) * (coreR + 5), Math.sin(a) * (coreR + 5));
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Collector crystal core (pulses slightly on track reversal)
+      const pulseScale = 1 + c.bouncePulse * 0.16;
+      const coreGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, coreR * pulseScale);
       if (c.lit || isCharged) {
         coreGrad.addColorStop(0, "#ffffff");
         coreGrad.addColorStop(0.55, "#ffd666");
@@ -297,12 +361,25 @@
         coreGrad.addColorStop(1, "#14101f");
       }
       ctx.beginPath();
-      ctx.arc(0, 0, coreR, 0, Math.PI * 2);
+      ctx.arc(0, 0, coreR * pulseScale, 0, Math.PI * 2);
       ctx.fillStyle = coreGrad;
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = c.lit ? "#fff3c4" : "rgba(244, 210, 139, 0.45)";
       ctx.stroke();
+
+      // Directional motion arrow showing travel along the track
+      const moveAngle = Math.atan2((c.y2 - c.y1) * c.dir, (c.x2 - c.x1) * c.dir);
+      ctx.save();
+      ctx.rotate(moveAngle);
+      ctx.fillStyle = c.lit ? "#fff8dc" : c.color;
+      ctx.beginPath();
+      ctx.moveTo(coreR + 11, 0);
+      ctx.lineTo(coreR + 5, -4);
+      ctx.lineTo(coreR + 5, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
 
       // Illumination status label below collector
       const statusText = isCharged ? "LIT" : c.lit ? `${Math.round(c.charge * 100)}%` : "DARK";

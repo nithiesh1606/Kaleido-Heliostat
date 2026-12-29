@@ -743,6 +743,38 @@
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
+    // Animated directional chevrons along each beam segment
+    ctx.strokeStyle = "rgba(255, 252, 225, 0.92)";
+    ctx.lineWidth = 2;
+    const spacing = 48;
+    const travel = (state.time * 90) % spacing;
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i];
+      const b = points[i + 1];
+      const segDx = b.x - a.x;
+      const segDy = b.y - a.y;
+      const segLen = Math.hypot(segDx, segDy);
+      if (segLen < 24) continue;
+      const ux = segDx / segLen;
+      const uy = segDy / segLen;
+      const angle = Math.atan2(uy, ux);
+
+      for (let d = travel; d < segLen - 10; d += spacing) {
+        if (d < 12) continue;
+        const cx = a.x + ux * d;
+        const cy = a.y + uy * d;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(angle);
+        ctx.beginPath();
+        ctx.moveTo(-6, -4.5);
+        ctx.lineTo(3, 0);
+        ctx.lineTo(-6, 4.5);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     // Flare at reflection / hit points
     for (let i = 1; i < points.length; i++) {
       const p = points[i];
@@ -756,16 +788,43 @@
       ctx.fill();
     }
 
-    // Emitter crystal at top edge
+    // Radiant sunlight source crystal at top edge
     const ex = EMITTER.x * state.radius;
     const ey = EMITTER.y * state.radius;
+    const sunPulse = 1 + Math.sin(state.time * 3.5) * 0.1;
+
+    ctx.save();
+    ctx.translate(ex, ey);
+
+    const sunHalo = ctx.createRadialGradient(0, 0, 2, 0, 0, 26 * sunPulse);
+    sunHalo.addColorStop(0, "rgba(255, 250, 210, 0.95)");
+    sunHalo.addColorStop(0.45, "rgba(255, 196, 61, 0.45)");
+    sunHalo.addColorStop(1, "rgba(255, 196, 61, 0)");
+    ctx.fillStyle = sunHalo;
     ctx.beginPath();
-    ctx.arc(ex, ey, 8, 0, Math.PI * 2);
-    ctx.fillStyle = "#fff3c4";
+    ctx.arc(0, 0, 26 * sunPulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Slowly rotating sun rays
+    ctx.rotate(state.time * 0.5);
+    ctx.strokeStyle = "rgba(255, 232, 163, 0.85)";
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * 9, Math.sin(a) * 9);
+      ctx.lineTo(Math.cos(a) * 16, Math.sin(a) * 16);
+      ctx.stroke();
+    }
+
+    ctx.beginPath();
+    ctx.arc(0, 0, 8, 0, Math.PI * 2);
+    ctx.fillStyle = "#fff8dc";
     ctx.fill();
     ctx.lineWidth = 2;
     ctx.strokeStyle = PALETTE.goldLine;
     ctx.stroke();
+    ctx.restore();
 
     ctx.restore();
   }

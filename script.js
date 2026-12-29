@@ -15,6 +15,9 @@
   const failureText = document.getElementById("failureText");
   const retryButton = document.getElementById("retryButton");
   const timerDisplay = document.getElementById("timerDisplay");
+  const statusDisplay = document.getElementById("statusDisplay");
+  const collectorStatusDisplay = document.getElementById("collectorStatusDisplay");
+  const mirrorStatusDisplay = document.getElementById("mirrorStatusDisplay");
   const levelDisplay = document.getElementById("levelDisplay");
   const scoreDisplay = document.getElementById("scoreDisplay");
 
@@ -1205,6 +1208,17 @@
     scoreDisplay.textContent = `${state.luminance}%`;
     if (timerDisplay) {
       timerDisplay.textContent = `Time: ${formatTime(state.timeRemaining)}`;
+    }
+    if (statusDisplay) {
+      const plat = getActivePlatform();
+      statusDisplay.textContent = `Section: ${plat ? plat.name : "Pathway"}`;
+    }
+    if (collectorStatusDisplay) {
+      const litCount = collectors.filter((c) => c.lit || c.charge >= 0.99).length;
+      collectorStatusDisplay.textContent = `Collectors: ${litCount}/${collectors.length}`;
+    }
+    if (mirrorStatusDisplay) {
+      mirrorStatusDisplay.textContent = `Mirrors: ${getAlignedCount()}/${mirrors.length}`;
     }
   }
 

@@ -61,6 +61,8 @@
     2: {
       roman: "II",
       axisOffset: Math.PI / 12, // 15° skewed symmetry axes for increased difficulty
+      tileCountdown: 1.6,       // Faster collapsing tiles for timing pressure
+      narrowPathways: true,     // Narrower connecting corridors
       emitters: [
         { x: -0.62, y: -0.58, dirX: 0, dirY: 1 }, // West sunlit lane
         { x: 0.62, y: -0.58, dirX: 0, dirY: 1 },  // East sunlit lane
@@ -77,10 +79,15 @@
         { id: "c2", label: "East", x1: 0.16, y1: 0.1, x2: 0.36, y2: 0.1, t: 0.8, dir: -1, speed: 0.46, detectR: 0.082, color: "#2ab38a" },
       ],
       unstableTiles: [
-        { id: "u1", x: 0, y: -0.34, w: 0.11, h: 0.11 },
-        { id: "u2", x: 0.34, y: 0, w: 0.11, h: 0.11 },
-        { id: "u3", x: 0, y: 0.34, w: 0.11, h: 0.11 },
-        { id: "u4", x: -0.34, y: 0, w: 0.11, h: 0.11 },
+        // Inner pathway tiles
+        { id: "u1", x: 0, y: -0.26, w: 0.085, h: 0.095 },
+        { id: "u2", x: 0, y: -0.40, w: 0.085, h: 0.095 },
+        { id: "u3", x: 0.26, y: 0, w: 0.095, h: 0.085 },
+        { id: "u4", x: 0.40, y: 0, w: 0.095, h: 0.085 },
+        { id: "u5", x: 0, y: 0.26, w: 0.085, h: 0.095 },
+        { id: "u6", x: 0, y: 0.40, w: 0.085, h: 0.095 },
+        { id: "u7", x: -0.26, y: 0, w: 0.095, h: 0.085 },
+        { id: "u8", x: -0.40, y: 0, w: 0.095, h: 0.085 },
       ],
     },
   };
@@ -102,10 +109,12 @@
       spin: 0,
       bouncePulse: 0,
     }));
+    const tileTime = config.tileCountdown || UNSTABLE_COUNTDOWN;
     unstableTiles = config.unstableTiles.map((t) => ({
       ...t,
       state: "intact",
-      timer: UNSTABLE_COUNTDOWN,
+      timer: tileTime,
+      maxTimer: tileTime,
     }));
 
     resetPlayer();
@@ -225,7 +234,8 @@
         continue;
       }
 
-      const progress = tile.state === "cracking" ? 1 - tile.timer / UNSTABLE_COUNTDOWN : 0;
+      const maxT = tile.maxTimer || UNSTABLE_COUNTDOWN;
+      const progress = tile.state === "cracking" ? 1 - tile.timer / maxT : 0;
       const shake = tile.state === "cracking" ? Math.sin(state.time * 42) * progress * 2.2 : 0;
 
       ctx.save();
@@ -778,10 +788,13 @@
     ctx.arc(0, 0, radius * 0.96, 0, Math.PI * 2);
     ctx.clip();
 
-    // 1. Connecting pathways with floor tiles
+    // 1. Connecting pathways with floor tiles (narrower in Chamber II)
+    const isNarrow = Boolean(LEVELS[state.level] && LEVELS[state.level].narrowPathways);
     for (const path of CHAMBER.pathways) {
-      const w = path.w * radius;
-      const h = path.h * radius;
+      const pw = isNarrow && path.w < path.h ? path.w * 0.68 : path.w;
+      const ph = isNarrow && path.h < path.w ? path.h * 0.68 : path.h;
+      const w = pw * radius;
+      const h = ph * radius;
       const x = path.x * radius - w / 2;
       const y = path.y * radius - h / 2;
 

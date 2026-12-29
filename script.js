@@ -35,10 +35,114 @@
     centerY: 0,
     radius: 0,
     time: 0,
+    lastFrame: 0,
     isPlaying: false,
     level: 1,
     luminance: 0,
   };
+
+  // Player position is stored relative to the rose window center
+  const player = {
+    x: 0,
+    y: 0,
+    radius: 16,
+    speed: 240,
+    facingAngle: -Math.PI / 2,
+  };
+
+  const keys = {
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+  };
+
+  function resetPlayer() {
+    player.x = 0;
+    player.y = 0;
+    player.facingAngle = -Math.PI / 2;
+  }
+
+  function updatePlayer(dt) {
+    if (!state.isPlaying) return;
+
+    let dx = 0;
+    let dy = 0;
+    if (keys.left) dx -= 1;
+    if (keys.right) dx += 1;
+    if (keys.up) dy -= 1;
+    if (keys.down) dy += 1;
+
+    if (dx === 0 && dy === 0) return;
+
+    // Normalize diagonal movement
+    const len = Math.hypot(dx, dy);
+    dx /= len;
+    dy /= len;
+
+    player.x += dx * player.speed * dt;
+    player.y += dy * player.speed * dt;
+    player.facingAngle = Math.atan2(dy, dx);
+
+    // Keep the player inside the circular rose window boundary
+    const maxDist = Math.max(0, state.radius * 0.96 - player.radius);
+    const dist = Math.hypot(player.x, player.y);
+    if (dist > maxDist) {
+      const scale = maxDist / dist;
+      player.x *= scale;
+      player.y *= scale;
+    }
+  }
+
+  function drawPlayer() {
+    const px = state.centerX + player.x;
+    const py = state.centerY + player.y;
+    const pulse = 1 + Math.sin(state.time * 4) * 0.08;
+    const r = player.radius;
+
+    ctx.save();
+    ctx.translate(px, py);
+
+    // Soft outer glow
+    const glow = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 2.2 * pulse);
+    glow.addColorStop(0, "rgba(255, 244, 198, 0.7)");
+    glow.addColorStop(0.45, "rgba(244, 210, 139, 0.28)");
+    glow.addColorStop(1, "rgba(244, 210, 139, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 2.2 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rotate toward movement direction
+    ctx.rotate(player.facingAngle);
+
+    // Diamond heliostat crest
+    ctx.beginPath();
+    ctx.moveTo(r * 1.15, 0);
+    ctx.lineTo(0, -r * 0.78);
+    ctx.lineTo(-r * 0.95, 0);
+    ctx.lineTo(0, r * 0.78);
+    ctx.closePath();
+
+    const bodyGrad = ctx.createLinearGradient(-r, 0, r, 0);
+    bodyGrad.addColorStop(0, "#b57a29");
+    bodyGrad.addColorStop(0.5, "#f8dfa0");
+    bodyGrad.addColorStop(1, "#fff8e1");
+    ctx.fillStyle = bodyGrad;
+    ctx.fill();
+
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#1a132b";
+    ctx.stroke();
+
+    // Inner bright core
+    ctx.beginPath();
+    ctx.arc(r * 0.15, 0, r * 0.28, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+
+    ctx.restore();
+  }
 
   function resize() {
     state.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -240,11 +344,57 @@
   }
 
   function render(timestamp) {
+    if (!state.lastFrame) state.lastFrame = timestamp;
+    const dt = Math.min((timestamp - state.lastFrame) * 0.001, 0.05);
+    state.lastFrame = timestamp;
     state.time = timestamp * 0.001;
+
+    updatePlayer(dt);
     drawBackdrop();
     drawRoseWindow();
+    drawPlayer();
     requestAnimationFrame(render);
   }
+
+  function setKeyState(key, isPressed) {
+    switch (key.toLowerCase()) {
+      case "arrowleft":
+      case "a":
+        keys.left = isPressed;
+        return true;
+      case "arrowright":
+      case "d":
+        keys.right = isPressed;
+        return true;
+      case "arrowup":
+      case "w":
+        keys.up = isPressed;
+        return true;
+      case "arrowdown":
+      case "s":
+        keys.down = isPressed;
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  window.addEventListener("keydown", (event) => {
+    if (setKeyState(event.key, true)) {
+      event.preventDefault();
+    }
+  });
+
+  window.addEventListener("keyup", (event) => {
+    setKeyState(event.key, false);
+  });
+
+  window.addEventListener("blur", () => {
+    keys.left = false;
+    keys.right = false;
+    keys.up = false;
+    keys.down = false;
+  });
 
   // Basic UI interactions
   startButton.addEventListener("click", () => {
@@ -255,6 +405,7 @@
   resetButton.addEventListener("click", () => {
     state.isPlaying = false;
     state.luminance = 0;
+    resetPlayer();
     updateHUD();
     startOverlay.classList.remove("is-hidden");
   });

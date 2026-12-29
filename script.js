@@ -10,6 +10,11 @@
   const victoryTitle = document.getElementById("victoryTitle");
   const victoryText = document.getElementById("victoryText");
   const nextLevelButton = document.getElementById("nextLevelButton");
+  const failureOverlay = document.getElementById("failureOverlay");
+  const failureKicker = document.getElementById("failureKicker");
+  const failureText = document.getElementById("failureText");
+  const retryButton = document.getElementById("retryButton");
+  const timerDisplay = document.getElementById("timerDisplay");
   const levelDisplay = document.getElementById("levelDisplay");
   const scoreDisplay = document.getElementById("scoreDisplay");
 
@@ -43,6 +48,9 @@
     lastFrame: 0,
     isPlaying: false,
     levelComplete: false,
+    levelFailed: false,
+    timeRemaining: 90,
+    litSeconds: 0,
     level: 1,
     luminance: 0,
   };
@@ -50,6 +58,7 @@
   const LEVELS = {
     1: {
       roman: "I",
+      timeLimit: 90,
       mirrors: [
         { id: "m1", x: 0, y: 0, angle: Math.PI / 8, targetAngle: -Math.PI / 4, halfLen: 0.095 },
       ],
@@ -60,6 +69,7 @@
     },
     2: {
       roman: "II",
+      timeLimit: 75,
       axisOffset: Math.PI / 12, // 15° skewed symmetry axes for increased difficulty
       tileCountdown: 1.6,       // Faster collapsing tiles for timing pressure
       narrowPathways: true,     // Narrower connecting corridors
@@ -96,6 +106,9 @@
     const config = LEVELS[levelNum] || LEVELS[1];
     state.level = LEVELS[levelNum] ? levelNum : 1;
     state.levelComplete = false;
+    state.levelFailed = false;
+    state.timeRemaining = config.timeLimit || 90;
+    state.litSeconds = 0;
     state.luminance = 0;
 
     mirrors = config.mirrors.map((m) => ({ ...m, flash: 0 }));
@@ -119,6 +132,7 @@
 
     resetPlayer();
     victoryOverlay.classList.add("is-hidden");
+    failureOverlay.classList.add("is-hidden");
     updateHUD();
   }
 
@@ -506,15 +520,29 @@
       updateHUD();
     }
 
+    if (state.isPlaying && !state.levelComplete && !state.levelFailed) {
+      if (collectors.some((c) => c.lit)) {
+        state.litSeconds += dt;
+      }
+      state.timeRemaining = Math.max(0, state.timeRemaining - dt);
+      if (state.timeRemaining <= 0) {
+        state.levelFailed = true;
+        failureKicker.textContent = `Chamber ${LEVELS[state.level]?.roman || state.level}`;
+        failureText.textContent = `Time expired. Collectors illuminated for ${state.litSeconds.toFixed(1)}s.`;
+        failureOverlay.classList.remove("is-hidden");
+      }
+      updateHUD();
+    }
+
     // Level completion condition: all collectors illuminated to 100%
-    if (state.isPlaying && !state.levelComplete && collectors.every((c) => c.charge >= 0.99)) {
+    if (state.isPlaying && !state.levelComplete && !state.levelFailed && collectors.every((c) => c.charge >= 0.99)) {
       state.levelComplete = true;
       const hasNext = Boolean(LEVELS[state.level + 1]);
       victoryKicker.textContent = `Chamber ${LEVELS[state.level]?.roman || state.level}`;
       victoryTitle.textContent = hasNext ? "Sunlight Restored" : "All Chambers Illuminated";
       victoryText.textContent = hasNext
-        ? "You aligned the mirror and illuminated the collector. Ready for the next chamber?"
-        : "You completed every chamber in the Kaleido Heliostat.";
+        ? `Aligned in ${state.litSeconds.toFixed(1)}s of collector sunlight. Ready for the next chamber?`
+        : `Completed every chamber with ${state.litSeconds.toFixed(1)}s of collector sunlight.`;
       nextLevelButton.textContent = hasNext ? `Proceed to Level ${state.level + 1}` : "Replay Level 1";
       victoryOverlay.classList.remove("is-hidden");
     }
@@ -1165,9 +1193,19 @@
     ctx.restore();
   }
 
+  function formatTime(sec) {
+    const whole = Math.max(0, Math.ceil(sec));
+    const m = Math.floor(whole / 60);
+    const s = whole % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+
   function updateHUD() {
     levelDisplay.textContent = LEVELS[state.level]?.roman || String(state.level);
     scoreDisplay.textContent = `${state.luminance}%`;
+    if (timerDisplay) {
+      timerDisplay.textContent = `Time: ${formatTime(state.timeRemaining)}`;
+    }
   }
 
   function raySegmentIntersect(ox, oy, dx, dy, x1, y1, x2, y2) {
@@ -1699,6 +1737,11 @@
   nextLevelButton.addEventListener("click", () => {
     const next = LEVELS[state.level + 1] ? state.level + 1 : 1;
     loadLevel(next);
+    state.isPlaying = true;
+  });
+
+  retryButton.addEventListener("click", () => {
+    loadLevel(state.level);
     state.isPlaying = true;
   });
 

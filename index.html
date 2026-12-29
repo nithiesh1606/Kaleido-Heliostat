@@ -50,8 +50,23 @@
       </div>
     </section>
 
+    <!-- Failure Overlay -->
+    <section class="hud-center is-hidden" id="failureOverlay" aria-live="polite">
+      <div class="victory-card">
+        <p class="victory-kicker" id="failureKicker" style="color: #fb7185;">Chamber I</p>
+        <h2 class="victory-title">Sunlight Faded</h2>
+        <p class="victory-text" id="failureText">
+          Time ran out before every collector was illuminated.
+        </p>
+        <button type="button" class="play-button" id="retryButton">
+          Restart Chamber
+        </button>
+      </div>
+    </section>
+
     <!-- Bottom Status & Controls Bar -->
     <footer class="hud-footer">
+      <div class="control-pill" id="timerDisplay">Time: 01:30</div>
       <div class="control-pill">Move: Arrow Keys / WASD</div>
       <div class="control-pill">Rotate Mirror: Q / E / Space / Click</div>
       <div class="hud-actions">

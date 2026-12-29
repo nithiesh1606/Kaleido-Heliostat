@@ -45,10 +45,88 @@
   const player = {
     x: 0,
     y: 0,
-    radius: 16,
-    speed: 240,
+    radius: 14,
+    speed: 220,
     facingAngle: -Math.PI / 2,
   };
+
+  // Chamber layout defined in normalized rose-window coordinates (scaled by state.radius)
+  const CHAMBER = {
+    // Explorable platforms (distinct colored sections)
+    platforms: [
+      { id: "hub", name: "Sanctuary Hub", x: 0, y: 0, w: 0.34, h: 0.34, accent: "#f4d28b", tint: "rgba(38, 28, 52, 0.72)" },
+      { id: "north", name: "Solar Altar", x: 0, y: -0.62, w: 0.44, h: 0.24, accent: "#e04a6c", tint: "rgba(74, 20, 38, 0.72)" },
+      { id: "east", name: "Prism Gallery", x: 0.62, y: 0, w: 0.24, h: 0.44, accent: "#2ab38a", tint: "rgba(16, 58, 48, 0.72)" },
+      { id: "south", name: "Astral Terrace", x: 0, y: 0.62, w: 0.44, h: 0.24, accent: "#4d88e8", tint: "rgba(20, 38, 74, 0.72)" },
+      { id: "west", name: "Amber Cloister", x: -0.62, y: 0, w: 0.24, h: 0.44, accent: "#f0a93a", tint: "rgba(72, 46, 16, 0.72)" },
+    ],
+    // Connecting pathways between hub and outer sections
+    pathways: [
+      { x: 0, y: -0.34, w: 0.14, h: 0.36 }, // North path
+      { x: 0.34, y: 0, w: 0.36, h: 0.14 },  // East path
+      { x: 0, y: 0.34, w: 0.14, h: 0.36 },  // South path
+      { x: -0.34, y: 0, w: 0.36, h: 0.14 }, // West path
+    ],
+    // Solid obstacles / pillars separating exploration sections
+    obstacles: [
+      // Four diagonal stone buttresses dividing the chamber into quadrants
+      { x: 0.34, y: -0.34, w: 0.18, h: 0.18 },
+      { x: -0.34, y: -0.34, w: 0.18, h: 0.18 },
+      { x: 0.34, y: 0.34, w: 0.18, h: 0.18 },
+      { x: -0.34, y: 0.34, w: 0.18, h: 0.18 },
+      // Inner sanctuary corner bollards
+      { x: 0.15, y: -0.15, w: 0.045, h: 0.045 },
+      { x: -0.15, y: -0.15, w: 0.045, h: 0.045 },
+      { x: 0.15, y: 0.15, w: 0.045, h: 0.045 },
+      { x: -0.15, y: 0.15, w: 0.045, h: 0.045 },
+    ],
+  };
+
+  function getObstacleRect(obs) {
+    const r = state.radius;
+    const w = obs.w * r;
+    const h = obs.h * r;
+    return {
+      left: obs.x * r - w / 2,
+      top: obs.y * r - h / 2,
+      right: obs.x * r + w / 2,
+      bottom: obs.y * r + h / 2,
+      w,
+      h,
+    };
+  }
+
+  function resolveObstacleCollisions() {
+    const pr = player.radius;
+    for (const obs of CHAMBER.obstacles) {
+      const rect = getObstacleRect(obs);
+      const closestX = Math.max(rect.left, Math.min(player.x, rect.right));
+      const closestY = Math.max(rect.top, Math.min(player.y, rect.bottom));
+      const dx = player.x - closestX;
+      const dy = player.y - closestY;
+      const distSq = dx * dx + dy * dy;
+
+      if (distSq < pr * pr) {
+        const dist = Math.sqrt(distSq);
+        if (dist > 0.0001) {
+          const push = pr - dist;
+          player.x += (dx / dist) * push;
+          player.y += (dy / dist) * push;
+        } else {
+          // Fallback if centered inside rect: push out along nearest edge
+          const overlapLeft = Math.abs(player.x - rect.left);
+          const overlapRight = Math.abs(rect.right - player.x);
+          const overlapTop = Math.abs(player.y - rect.top);
+          const overlapBottom = Math.abs(rect.bottom - player.y);
+          const minOverlap = Math.min(overlapLeft, overlapRight, overlapTop, overlapBottom);
+          if (minOverlap === overlapLeft) player.x = rect.left - pr;
+          else if (minOverlap === overlapRight) player.x = rect.right + pr;
+          else if (minOverlap === overlapTop) player.y = rect.top - pr;
+          else player.y = rect.bottom + pr;
+        }
+      }
+    }
+  }
 
   const keys = {
     left: false,
@@ -84,14 +162,145 @@
     player.y += dy * player.speed * dt;
     player.facingAngle = Math.atan2(dy, dx);
 
+    // Collide with chamber obstacles
+    resolveObstacleCollisions();
+
     // Keep the player inside the circular rose window boundary
-    const maxDist = Math.max(0, state.radius * 0.96 - player.radius);
+    const maxDist = Math.max(0, state.radius * 0.94 - player.radius);
     const dist = Math.hypot(player.x, player.y);
     if (dist > maxDist) {
       const scale = maxDist / dist;
       player.x *= scale;
       player.y *= scale;
     }
+  }
+
+  function drawFloorTiles(x, y, w, h, tileSize) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+
+    ctx.strokeStyle = "rgba(244, 210, 139, 0.14)";
+    ctx.lineWidth = 1;
+    for (let tx = x; tx <= x + w; tx += tileSize) {
+      ctx.beginPath();
+      ctx.moveTo(tx, y);
+      ctx.lineTo(tx, y + h);
+      ctx.stroke();
+    }
+    for (let ty = y; ty <= y + h; ty += tileSize) {
+      ctx.beginPath();
+      ctx.moveTo(x, ty);
+      ctx.lineTo(x + w, ty);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawChamber() {
+    const { centerX, centerY, radius } = state;
+    const tileSize = Math.max(14, radius * 0.065);
+
+    ctx.save();
+    ctx.translate(centerX, centerY);
+
+    // Clip interior elements to the circular rose window
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.96, 0, Math.PI * 2);
+    ctx.clip();
+
+    // 1. Connecting pathways with floor tiles
+    for (const path of CHAMBER.pathways) {
+      const w = path.w * radius;
+      const h = path.h * radius;
+      const x = path.x * radius - w / 2;
+      const y = path.y * radius - h / 2;
+
+      ctx.fillStyle = "rgba(22, 17, 34, 0.72)";
+      ctx.fillRect(x, y, w, h);
+      drawFloorTiles(x, y, w, h, tileSize);
+
+      ctx.strokeStyle = "rgba(244, 210, 139, 0.38)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x, y, w, h);
+    }
+
+    // 2. Separate exploration platforms/sections
+    for (const plat of CHAMBER.platforms) {
+      const w = plat.w * radius;
+      const h = plat.h * radius;
+      const x = plat.x * radius - w / 2;
+      const y = plat.y * radius - h / 2;
+
+      // Subtle drop shadow for elevated platform depth
+      ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+      ctx.fillRect(x + 3, y + 4, w, h);
+
+      // Platform base
+      ctx.fillStyle = plat.tint;
+      ctx.fillRect(x, y, w, h);
+
+      // Tiled floor overlay
+      drawFloorTiles(x, y, w, h, tileSize);
+
+      // Beveled gold/accent border
+      ctx.strokeStyle = plat.accent;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, w, h);
+
+      ctx.strokeStyle = "rgba(255, 248, 225, 0.25)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 4, y + 4, w - 8, h - 8);
+    }
+
+    // 3. Solid obstacles / stone pillars
+    for (const obs of CHAMBER.obstacles) {
+      const rect = getObstacleRect(obs);
+
+      // Pillar shadow
+      ctx.fillStyle = "rgba(0, 0, 0, 0.5)";
+      ctx.fillRect(rect.left + 3, rect.top + 4, rect.w, rect.h);
+
+      // Carved stone top
+      const stoneGrad = ctx.createLinearGradient(rect.left, rect.top, rect.right, rect.bottom);
+      stoneGrad.addColorStop(0, "#3a314a");
+      stoneGrad.addColorStop(0.5, "#221b30");
+      stoneGrad.addColorStop(1, "#120e1c");
+      ctx.fillStyle = stoneGrad;
+      ctx.fillRect(rect.left, rect.top, rect.w, rect.h);
+
+      // Gold rim outline for clear visibility
+      ctx.strokeStyle = PALETTE.goldLine;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(rect.left, rect.top, rect.w, rect.h);
+
+      // Inner diamond motif on pillar
+      const cx = (rect.left + rect.right) / 2;
+      const cy = (rect.top + rect.bottom) / 2;
+      const dr = Math.min(rect.w, rect.h) * 0.26;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - dr);
+      ctx.lineTo(cx + dr, cy);
+      ctx.lineTo(cx, cy + dr);
+      ctx.lineTo(cx - dr, cy);
+      ctx.closePath();
+      ctx.strokeStyle = "rgba(244, 210, 139, 0.5)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+
+    // 4. Visible circular chamber boundary wall
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.94, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(244, 210, 139, 0.72)";
+    ctx.lineWidth = Math.max(3, radius * 0.012);
+    ctx.stroke();
+
+    ctx.restore();
   }
 
   function drawPlayer() {
@@ -352,6 +561,7 @@
     updatePlayer(dt);
     drawBackdrop();
     drawRoseWindow();
+    drawChamber();
     drawPlayer();
     requestAnimationFrame(render);
   }

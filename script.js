@@ -135,6 +135,53 @@
     down: false,
   };
 
+  // Interactive mirror shards positioned in normalized rose-window coordinates
+  const DEFAULT_MIRRORS = [
+    { id: "m1", x: 0, y: -0.62, angle: Math.PI / 4, halfLen: 0.085 },
+    { id: "m2", x: 0.62, y: 0, angle: -Math.PI / 4, halfLen: 0.085 },
+    { id: "m3", x: 0, y: 0.62, angle: Math.PI / 4, halfLen: 0.085 },
+    { id: "m4", x: -0.62, y: 0, angle: Math.PI / 8, halfLen: 0.085 },
+    { id: "m5", x: 0, y: 0, angle: Math.PI / 3, halfLen: 0.08 },
+  ];
+
+  let mirrors = DEFAULT_MIRRORS.map((m) => ({ ...m }));
+  const INTERACT_DISTANCE_RATIO = 0.22;
+  const ROTATE_STEP = Math.PI / 8; // 22.5 degrees per rotation
+
+  // Sunbeam emitter entering from the top edge of the Solar Altar
+  const EMITTER = {
+    x: 0,
+    y: -0.92,
+    dirX: 0,
+    dirY: 1,
+  };
+
+  function resetMirrors() {
+    mirrors = DEFAULT_MIRRORS.map((m) => ({ ...m }));
+  }
+
+  function getNearestMirror() {
+    const maxDist = state.radius * INTERACT_DISTANCE_RATIO;
+    let best = null;
+    let bestDist = maxDist;
+
+    for (const m of mirrors) {
+      const mx = m.x * state.radius;
+      const my = m.y * state.radius;
+      const d = Math.hypot(player.x - mx, player.y - my);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = m;
+      }
+    }
+    return best;
+  }
+
+  function rotateMirror(mirror, dir = 1) {
+    if (!mirror) return;
+    mirror.angle += ROTATE_STEP * dir;
+  }
+
   function resetPlayer() {
     player.x = 0;
     player.y = 0;
@@ -552,6 +599,239 @@
     scoreDisplay.textContent = `${state.luminance}%`;
   }
 
+  function raySegmentIntersect(ox, oy, dx, dy, x1, y1, x2, y2) {
+    const sx = x2 - x1;
+    const sy = y2 - y1;
+    const denom = dx * sy - dy * sx;
+    if (Math.abs(denom) < 1e-6) return null;
+
+    const qpx = x1 - ox;
+    const qpy = y1 - oy;
+    const t = (qpx * sy - qpy * sx) / denom;
+    const u = (qpx * dy - qpy * dx) / denom;
+
+    if (t > 1e-3 && u >= 0 && u <= 1) {
+      return { t, x: ox + dx * t, y: oy + dy * t };
+    }
+    return null;
+  }
+
+  function rayCircleIntersect(ox, oy, dx, dy, r) {
+    const a = dx * dx + dy * dy;
+    const b = 2 * (ox * dx + oy * dy);
+    const c = ox * ox + oy * oy - r * r;
+    const disc = b * b - 4 * a * c;
+    if (disc < 0) return null;
+    const t = (-b + Math.sqrt(disc)) / (2 * a);
+    if (t > 1e-3) {
+      return { t, x: ox + dx * t, y: oy + dy * t };
+    }
+    return null;
+  }
+
+  function traceLightBeam() {
+    const r = state.radius;
+    const maxBounces = 10;
+    let ox = EMITTER.x * r;
+    let oy = EMITTER.y * r;
+    let dx = EMITTER.dirX;
+    let dy = EMITTER.dirY;
+    const points = [{ x: ox, y: oy }];
+
+    for (let bounce = 0; bounce < maxBounces; bounce++) {
+      let closest = null;
+      let hitMirror = null;
+
+      // Check mirror shards
+      for (const m of mirrors) {
+        const mx = m.x * r;
+        const my = m.y * r;
+        const hl = m.halfLen * r;
+        const tx = Math.cos(m.angle);
+        const ty = Math.sin(m.angle);
+        const hit = raySegmentIntersect(
+          ox, oy, dx, dy,
+          mx - tx * hl, my - ty * hl,
+          mx + tx * hl, my + ty * hl
+        );
+        if (hit && (!closest || hit.t < closest.t)) {
+          closest = hit;
+          hitMirror = m;
+        }
+      }
+
+      // Check chamber obstacle edges
+      for (const obs of CHAMBER.obstacles) {
+        const rect = getObstacleRect(obs);
+        const edges = [
+          [rect.left, rect.top, rect.right, rect.top],
+          [rect.right, rect.top, rect.right, rect.bottom],
+          [rect.right, rect.bottom, rect.left, rect.bottom],
+          [rect.left, rect.bottom, rect.left, rect.top],
+        ];
+        for (const [x1, y1, x2, y2] of edges) {
+          const hit = raySegmentIntersect(ox, oy, dx, dy, x1, y1, x2, y2);
+          if (hit && (!closest || hit.t < closest.t)) {
+            closest = hit;
+            hitMirror = null;
+          }
+        }
+      }
+
+      // Check outer circular boundary
+      const wallHit = rayCircleIntersect(ox, oy, dx, dy, r * 0.94);
+      if (wallHit && (!closest || wallHit.t < closest.t)) {
+        closest = wallHit;
+        hitMirror = null;
+      }
+
+      if (!closest) break;
+      points.push({ x: closest.x, y: closest.y });
+
+      if (hitMirror) {
+        // Reflect direction across the mirror's surface normal
+        let nx = -Math.sin(hitMirror.angle);
+        let ny = Math.cos(hitMirror.angle);
+        const dot = dx * nx + dy * ny;
+        if (dot > 0) {
+          nx = -nx;
+          ny = -ny;
+        }
+        const dDotN = dx * nx + dy * ny;
+        dx = dx - 2 * dDotN * nx;
+        dy = dy - 2 * dDotN * ny;
+        const len = Math.hypot(dx, dy) || 1;
+        dx /= len;
+        dy /= len;
+
+        ox = closest.x + dx * 0.5;
+        oy = closest.y + dy * 0.5;
+      } else {
+        break;
+      }
+    }
+
+    return points;
+  }
+
+  function drawLightBeam() {
+    const points = traceLightBeam();
+    if (points.length < 2) return;
+
+    ctx.save();
+    ctx.translate(state.centerX, state.centerY);
+
+    // Outer golden glow
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) {
+      ctx.lineTo(points[i].x, points[i].y);
+    }
+    ctx.strokeStyle = "rgba(255, 214, 112, 0.35)";
+    ctx.lineWidth = 10;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.stroke();
+
+    // Mid warm beam
+    ctx.strokeStyle = "rgba(255, 232, 163, 0.8)";
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Bright white core
+    ctx.strokeStyle = "#fffdf5";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Flare at reflection / hit points
+    for (let i = 1; i < points.length; i++) {
+      const p = points[i];
+      const flare = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, 14);
+      flare.addColorStop(0, "rgba(255, 255, 240, 0.95)");
+      flare.addColorStop(0.4, "rgba(255, 210, 100, 0.45)");
+      flare.addColorStop(1, "rgba(255, 210, 100, 0)");
+      ctx.fillStyle = flare;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 14, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Emitter crystal at top edge
+    const ex = EMITTER.x * state.radius;
+    const ey = EMITTER.y * state.radius;
+    ctx.beginPath();
+    ctx.arc(ex, ey, 8, 0, Math.PI * 2);
+    ctx.fillStyle = "#fff3c4";
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = PALETTE.goldLine;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawMirrors() {
+    const r = state.radius;
+    const nearest = state.isPlaying ? getNearestMirror() : null;
+
+    ctx.save();
+    ctx.translate(state.centerX, state.centerY);
+
+    for (const m of mirrors) {
+      const mx = m.x * r;
+      const my = m.y * r;
+      const hl = m.halfLen * r;
+      const isHighlighted = nearest === m;
+
+      ctx.save();
+      ctx.translate(mx, my);
+
+      // Highlight ring when player is within rotation range
+      if (isHighlighted) {
+        ctx.beginPath();
+        ctx.arc(0, 0, hl * 1.15, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(244, 210, 139, 0.65)";
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([4, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      ctx.rotate(m.angle);
+
+      // Mirror base backing
+      ctx.beginPath();
+      ctx.moveTo(-hl, 0);
+      ctx.lineTo(hl, 0);
+      ctx.strokeStyle = "#1d1629";
+      ctx.lineWidth = 8;
+      ctx.lineCap = "round";
+      ctx.stroke();
+
+      // Reflective silver-cyan shard blade
+      const bladeGrad = ctx.createLinearGradient(-hl, -3, hl, 3);
+      bladeGrad.addColorStop(0, "#7dd3fc");
+      bladeGrad.addColorStop(0.5, "#f8fafc");
+      bladeGrad.addColorStop(1, "#f4d28b");
+      ctx.strokeStyle = bladeGrad;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      // Center brass pivot mount
+      ctx.beginPath();
+      ctx.arc(0, 0, 6, 0, Math.PI * 2);
+      ctx.fillStyle = isHighlighted ? "#fff3c4" : PALETTE.goldLine;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = "#1a132b";
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
   function render(timestamp) {
     if (!state.lastFrame) state.lastFrame = timestamp;
     const dt = Math.min((timestamp - state.lastFrame) * 0.001, 0.05);
@@ -562,6 +842,8 @@
     drawBackdrop();
     drawRoseWindow();
     drawChamber();
+    drawLightBeam();
+    drawMirrors();
     drawPlayer();
     requestAnimationFrame(render);
   }
@@ -592,6 +874,34 @@
   window.addEventListener("keydown", (event) => {
     if (setKeyState(event.key, true)) {
       event.preventDefault();
+      return;
+    }
+
+    if (!state.isPlaying) return;
+    const key = event.key.toLowerCase();
+    if (key === "e" || key === " ") {
+      event.preventDefault();
+      rotateMirror(getNearestMirror(), 1);
+    } else if (key === "q") {
+      event.preventDefault();
+      rotateMirror(getNearestMirror(), -1);
+    }
+  });
+
+  canvas.addEventListener("click", (event) => {
+    if (!state.isPlaying) return;
+    const rect = canvas.getBoundingClientRect();
+    const clickX = event.clientX - rect.left - state.centerX;
+    const clickY = event.clientY - rect.top - state.centerY;
+
+    for (const m of mirrors) {
+      const mx = m.x * state.radius;
+      const my = m.y * state.radius;
+      const hitRadius = Math.max(24, m.halfLen * state.radius * 1.1);
+      if (Math.hypot(clickX - mx, clickY - my) <= hitRadius) {
+        rotateMirror(m, 1);
+        break;
+      }
     }
   });
 
@@ -616,6 +926,7 @@
     state.isPlaying = false;
     state.luminance = 0;
     resetPlayer();
+    resetMirrors();
     updateHUD();
     startOverlay.classList.remove("is-hidden");
   });

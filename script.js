@@ -18,8 +18,112 @@
   const statusDisplay = document.getElementById("statusDisplay");
   const collectorStatusDisplay = document.getElementById("collectorStatusDisplay");
   const mirrorStatusDisplay = document.getElementById("mirrorStatusDisplay");
+  const soundButton = document.getElementById("soundButton");
   const levelDisplay = document.getElementById("levelDisplay");
   const scoreDisplay = document.getElementById("scoreDisplay");
+
+  // Lightweight Web Audio API sound engine (ambient music + SFX)
+  const audio = {
+    ctx: null,
+    muted: false,
+    musicStarted: false,
+    masterGain: null,
+    stepTimer: 0,
+  };
+
+  function ensureAudio() {
+    if (audio.muted) return null;
+    if (!audio.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      audio.ctx = new AudioCtx();
+      audio.masterGain = audio.ctx.createGain();
+      audio.masterGain.gain.value = 0.28;
+      audio.masterGain.connect(audio.ctx.destination);
+    }
+    if (audio.ctx.state === "suspended") {
+      audio.ctx.resume().catch(() => {});
+    }
+    if (!audio.musicStarted && audio.ctx) {
+      startAmbientMusic();
+    }
+    return audio.ctx;
+  }
+
+  function startAmbientMusic() {
+    const ctxAudio = audio.ctx;
+    if (!ctxAudio || audio.musicStarted) return;
+    audio.musicStarted = true;
+
+    // Gentle cathedral pad chord (D minor / F / A / E harmonic shimmer)
+    const freqs = [146.83, 220.0, 261.63, 329.63];
+    const musicGain = ctxAudio.createGain();
+    musicGain.gain.value = 0.08;
+    const filter = ctxAudio.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 520;
+    musicGain.connect(filter);
+    filter.connect(audio.masterGain);
+
+    for (const f of freqs) {
+      const osc = ctxAudio.createOscillator();
+      osc.type = "sine";
+      osc.frequency.value = f;
+      osc.connect(musicGain);
+      osc.start();
+    }
+  }
+
+  function playMirrorSound() {
+    const ctxAudio = ensureAudio();
+    if (!ctxAudio) return;
+    const now = ctxAudio.currentTime;
+    const osc = ctxAudio.createOscillator();
+    const gain = ctxAudio.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(660, now);
+    osc.frequency.exponentialRampToValueAtTime(990, now + 0.09);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(gain);
+    gain.connect(audio.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  function playStepSound() {
+    const ctxAudio = ensureAudio();
+    if (!ctxAudio) return;
+    const now = ctxAudio.currentTime;
+    const osc = ctxAudio.createOscillator();
+    const gain = ctxAudio.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(125, now);
+    osc.frequency.exponentialRampToValueAtTime(70, now + 0.05);
+    gain.gain.setValueAtTime(0.06, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    osc.connect(gain);
+    gain.connect(audio.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.065);
+  }
+
+  function playCollapseSound() {
+    const ctxAudio = ensureAudio();
+    if (!ctxAudio) return;
+    const now = ctxAudio.currentTime;
+    const osc = ctxAudio.createOscillator();
+    const gain = ctxAudio.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(150, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.32);
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    osc.connect(gain);
+    gain.connect(audio.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.36);
+  }
 
   const PALETTE = {
     backgroundInner: "#1a132b",
@@ -220,6 +324,7 @@
         if (tile.timer <= 0) {
           tile.timer = 0;
           tile.state = "collapsed";
+          playCollapseSound();
           // Push player off immediately if they are still inside when it collapses
           pushCircleOutOfRect(rect);
         }
@@ -724,6 +829,7 @@
     if (!mirror) return;
     mirror.angle += ROTATE_STEP * dir;
     mirror.flash = 1;
+    playMirrorSound();
     ripples.push({
       x: mirror.x,
       y: mirror.y,
@@ -769,6 +875,13 @@
     player.x += dx * player.speed * dt;
     player.y += dy * player.speed * dt;
     player.facingAngle = Math.atan2(dy, dx);
+
+    // Throttled soft footstep SFX
+    audio.stepTimer -= dt;
+    if (audio.stepTimer <= 0) {
+      playStepSound();
+      audio.stepTimer = 0.28;
+    }
 
     // Collide with chamber obstacles
     resolveObstacleCollisions();
@@ -1203,22 +1316,54 @@
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   }
 
+  // Cached HUD values to avoid redundant DOM writes every frame
+  const hudCache = { level: "", score: "", timer: "", section: "", collectors: "", mirrors: "" };
+
   function updateHUD() {
-    levelDisplay.textContent = LEVELS[state.level]?.roman || String(state.level);
-    scoreDisplay.textContent = `${state.luminance}%`;
-    if (timerDisplay) {
-      timerDisplay.textContent = `Time: ${formatTime(state.timeRemaining)}`;
+    const levelText = LEVELS[state.level]?.roman || String(state.level);
+    if (hudCache.level !== levelText) {
+      hudCache.level = levelText;
+      levelDisplay.textContent = levelText;
     }
+
+    const scoreText = `${state.luminance}%`;
+    if (hudCache.score !== scoreText) {
+      hudCache.score = scoreText;
+      scoreDisplay.textContent = scoreText;
+    }
+
+    if (timerDisplay) {
+      const timerText = `Time: ${formatTime(state.timeRemaining)}`;
+      if (hudCache.timer !== timerText) {
+        hudCache.timer = timerText;
+        timerDisplay.textContent = timerText;
+      }
+    }
+
     if (statusDisplay) {
       const plat = getActivePlatform();
-      statusDisplay.textContent = `Section: ${plat ? plat.name : "Pathway"}`;
+      const sectionText = `Section: ${plat ? plat.name : "Pathway"}`;
+      if (hudCache.section !== sectionText) {
+        hudCache.section = sectionText;
+        statusDisplay.textContent = sectionText;
+      }
     }
+
     if (collectorStatusDisplay) {
       const litCount = collectors.filter((c) => c.lit || c.charge >= 0.99).length;
-      collectorStatusDisplay.textContent = `Collectors: ${litCount}/${collectors.length}`;
+      const colText = `Collectors: ${litCount}/${collectors.length}`;
+      if (hudCache.collectors !== colText) {
+        hudCache.collectors = colText;
+        collectorStatusDisplay.textContent = colText;
+      }
     }
+
     if (mirrorStatusDisplay) {
-      mirrorStatusDisplay.textContent = `Mirrors: ${getAlignedCount()}/${mirrors.length}`;
+      const mirText = `Mirrors: ${getAlignedCount()}/${mirrors.length}`;
+      if (hudCache.mirrors !== mirText) {
+        hudCache.mirrors = mirText;
+        mirrorStatusDisplay.textContent = mirText;
+      }
     }
   }
 
@@ -1744,8 +1889,19 @@
 
   // Basic UI interactions
   startButton.addEventListener("click", () => {
+    ensureAudio();
     state.isPlaying = true;
     startOverlay.classList.add("is-hidden");
+  });
+
+  soundButton.addEventListener("click", () => {
+    audio.muted = !audio.muted;
+    soundButton.textContent = audio.muted ? "Sound: Off" : "Sound: On";
+    if (audio.masterGain && audio.ctx) {
+      audio.masterGain.gain.value = audio.muted ? 0 : 0.28;
+    } else if (!audio.muted) {
+      ensureAudio();
+    }
   });
 
   nextLevelButton.addEventListener("click", () => {

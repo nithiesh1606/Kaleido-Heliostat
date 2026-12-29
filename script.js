@@ -82,6 +82,141 @@
     ],
   };
 
+  // Unstable floor tiles placed along pathways (2-second countdown on step)
+  const DEFAULT_UNSTABLE_TILES = [
+    { id: "u1", x: 0, y: -0.34, w: 0.11, h: 0.11 },
+    { id: "u2", x: 0.34, y: 0, w: 0.11, h: 0.11 },
+    { id: "u3", x: 0, y: 0.34, w: 0.11, h: 0.11 },
+    { id: "u4", x: -0.34, y: 0, w: 0.11, h: 0.11 },
+  ];
+
+  const UNSTABLE_COUNTDOWN = 2.0; // seconds before collapsing
+  let unstableTiles = DEFAULT_UNSTABLE_TILES.map((t) => ({
+    ...t,
+    state: "intact", // "intact" | "cracking" | "collapsed"
+    timer: UNSTABLE_COUNTDOWN,
+  }));
+
+  function resetUnstableTiles() {
+    unstableTiles = DEFAULT_UNSTABLE_TILES.map((t) => ({
+      ...t,
+      state: "intact",
+      timer: UNSTABLE_COUNTDOWN,
+    }));
+  }
+
+  function updateUnstableTiles(dt) {
+    if (!state.isPlaying) return;
+
+    for (const tile of unstableTiles) {
+      if (tile.state === "collapsed") continue;
+
+      const rect = getObstacleRect(tile);
+      const isPlayerOn =
+        player.x >= rect.left &&
+        player.x <= rect.right &&
+        player.y >= rect.top &&
+        player.y <= rect.bottom;
+
+      if (tile.state === "intact" && isPlayerOn) {
+        tile.state = "cracking";
+      }
+
+      if (tile.state === "cracking") {
+        tile.timer -= dt;
+        if (tile.timer <= 0) {
+          tile.timer = 0;
+          tile.state = "collapsed";
+          // Push player off immediately if they are still inside when it collapses
+          pushCircleOutOfRect(rect);
+        }
+      }
+    }
+  }
+
+  function drawUnstableTiles() {
+    const { centerX, centerY } = state;
+
+    ctx.save();
+    ctx.translate(centerX, centerY);
+
+    for (const tile of unstableTiles) {
+      const rect = getObstacleRect(tile);
+      const cx = (rect.left + rect.right) / 2;
+      const cy = (rect.top + rect.bottom) / 2;
+
+      if (tile.state === "collapsed") {
+        // Dark void pit with broken gold rim
+        ctx.fillStyle = "rgba(6, 4, 12, 0.92)";
+        ctx.fillRect(rect.left, rect.top, rect.w, rect.h);
+
+        ctx.strokeStyle = "rgba(244, 114, 140, 0.55)";
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(rect.left + 1, rect.top + 1, rect.w - 2, rect.h - 2);
+        ctx.setLineDash([]);
+        continue;
+      }
+
+      const progress = tile.state === "cracking" ? 1 - tile.timer / UNSTABLE_COUNTDOWN : 0;
+      const shake = tile.state === "cracking" ? Math.sin(state.time * 42) * progress * 2.2 : 0;
+
+      ctx.save();
+      ctx.translate(shake, 0);
+
+      // Subtle warning stone fill
+      ctx.fillStyle =
+        tile.state === "cracking"
+          ? `rgba(${90 + Math.round(progress * 90)}, 32, 46, 0.85)`
+          : "rgba(58, 42, 62, 0.78)";
+      ctx.fillRect(rect.left, rect.top, rect.w, rect.h);
+
+      // Border highlight
+      ctx.strokeStyle = tile.state === "cracking" ? "#fb7185" : "rgba(244, 210, 139, 0.55)";
+      ctx.lineWidth = tile.state === "cracking" ? 2 : 1.4;
+      ctx.strokeRect(rect.left, rect.top, rect.w, rect.h);
+
+      // Progressive crack lines while counting down
+      if (tile.state === "cracking") {
+        ctx.strokeStyle = "rgba(10, 6, 16, 0.9)";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx - rect.w * 0.25 * progress, cy - rect.h * 0.32 * progress);
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + rect.w * 0.34 * progress, cy - rect.h * 0.18 * progress);
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + rect.w * 0.18 * progress, cy + rect.h * 0.36 * progress);
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx - rect.w * 0.35 * progress, cy + rect.h * 0.24 * progress);
+        ctx.stroke();
+
+        // Countdown label
+        ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#ffe4e6";
+        ctx.fillText(tile.timer.toFixed(1), cx, cy);
+      } else {
+        // Subtle hazard diamond mark on intact unstable tiles
+        ctx.strokeStyle = "rgba(244, 210, 139, 0.35)";
+        ctx.lineWidth = 1;
+        const d = Math.min(rect.w, rect.h) * 0.22;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - d);
+        ctx.lineTo(cx + d, cy);
+        ctx.lineTo(cx, cy + d);
+        ctx.lineTo(cx - d, cy);
+        ctx.closePath();
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
   function getObstacleRect(obs) {
     const r = state.radius;
     const w = obs.w * r;
@@ -96,34 +231,42 @@
     };
   }
 
-  function resolveObstacleCollisions() {
+  function pushCircleOutOfRect(rect) {
     const pr = player.radius;
-    for (const obs of CHAMBER.obstacles) {
-      const rect = getObstacleRect(obs);
-      const closestX = Math.max(rect.left, Math.min(player.x, rect.right));
-      const closestY = Math.max(rect.top, Math.min(player.y, rect.bottom));
-      const dx = player.x - closestX;
-      const dy = player.y - closestY;
-      const distSq = dx * dx + dy * dy;
+    const closestX = Math.max(rect.left, Math.min(player.x, rect.right));
+    const closestY = Math.max(rect.top, Math.min(player.y, rect.bottom));
+    const dx = player.x - closestX;
+    const dy = player.y - closestY;
+    const distSq = dx * dx + dy * dy;
 
-      if (distSq < pr * pr) {
-        const dist = Math.sqrt(distSq);
-        if (dist > 0.0001) {
-          const push = pr - dist;
-          player.x += (dx / dist) * push;
-          player.y += (dy / dist) * push;
-        } else {
-          // Fallback if centered inside rect: push out along nearest edge
-          const overlapLeft = Math.abs(player.x - rect.left);
-          const overlapRight = Math.abs(rect.right - player.x);
-          const overlapTop = Math.abs(player.y - rect.top);
-          const overlapBottom = Math.abs(rect.bottom - player.y);
-          const minOverlap = Math.min(overlapLeft, overlapRight, overlapTop, overlapBottom);
-          if (minOverlap === overlapLeft) player.x = rect.left - pr;
-          else if (minOverlap === overlapRight) player.x = rect.right + pr;
-          else if (minOverlap === overlapTop) player.y = rect.top - pr;
-          else player.y = rect.bottom + pr;
-        }
+    if (distSq < pr * pr) {
+      const dist = Math.sqrt(distSq);
+      if (dist > 0.0001) {
+        const push = pr - dist;
+        player.x += (dx / dist) * push;
+        player.y += (dy / dist) * push;
+      } else {
+        const overlapLeft = Math.abs(player.x - rect.left);
+        const overlapRight = Math.abs(rect.right - player.x);
+        const overlapTop = Math.abs(player.y - rect.top);
+        const overlapBottom = Math.abs(rect.bottom - player.y);
+        const minOverlap = Math.min(overlapLeft, overlapRight, overlapTop, overlapBottom);
+        if (minOverlap === overlapLeft) player.x = rect.left - pr;
+        else if (minOverlap === overlapRight) player.x = rect.right + pr;
+        else if (minOverlap === overlapTop) player.y = rect.top - pr;
+        else player.y = rect.bottom + pr;
+      }
+    }
+  }
+
+  function resolveObstacleCollisions() {
+    for (const obs of CHAMBER.obstacles) {
+      pushCircleOutOfRect(getObstacleRect(obs));
+    }
+    // Prevent standing on collapsed unstable tiles
+    for (const tile of unstableTiles) {
+      if (tile.state === "collapsed") {
+        pushCircleOutOfRect(getObstacleRect(tile));
       }
     }
   }
@@ -1276,6 +1419,7 @@
     state.time = timestamp * 0.001;
 
     updatePlayer(dt);
+    updateUnstableTiles(dt);
     updateEffects(dt);
     const beamPoints = traceLightBeam();
     updateCollectors(dt, beamPoints);
@@ -1283,6 +1427,7 @@
     drawBackdrop();
     drawRoseWindow();
     drawChamber();
+    drawUnstableTiles();
     drawCollectors();
     drawLightBeam(beamPoints);
     drawMirrors();
@@ -1370,6 +1515,7 @@
     resetPlayer();
     resetMirrors();
     resetCollectors();
+    resetUnstableTiles();
     updateHUD();
     startOverlay.classList.remove("is-hidden");
   });

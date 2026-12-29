@@ -82,13 +82,8 @@
     ],
   };
 
-  // Unstable floor tiles placed along pathways (2-second countdown on step)
-  const DEFAULT_UNSTABLE_TILES = [
-    { id: "u1", x: 0, y: -0.34, w: 0.11, h: 0.11 },
-    { id: "u2", x: 0.34, y: 0, w: 0.11, h: 0.11 },
-    { id: "u3", x: 0, y: 0.34, w: 0.11, h: 0.11 },
-    { id: "u4", x: -0.34, y: 0, w: 0.11, h: 0.11 },
-  ];
+  // Unstable floor tiles disabled in calm Level 1 (Chamber I)
+  const DEFAULT_UNSTABLE_TILES = [];
 
   const UNSTABLE_COUNTDOWN = 2.0; // seconds before collapsing
   let unstableTiles = DEFAULT_UNSTABLE_TILES.map((t) => ({
@@ -311,14 +306,9 @@
     down: false,
   };
 
-  // Interactive mirror shards positioned in normalized rose-window coordinates
-  // Mix of correctly aligned and misaligned starting angles relative to symmetry axes
+  // Chamber I (Introductory Level): 1 mirror, 1 moving collector, no hazards
   const DEFAULT_MIRRORS = [
-    { id: "m1", x: 0, y: -0.62, angle: Math.PI / 4, targetAngle: Math.PI / 4, halfLen: 0.085 },      // Aligned (45°)
-    { id: "m2", x: 0.62, y: 0, angle: 0, targetAngle: -Math.PI / 4, halfLen: 0.085 },                // Misaligned
-    { id: "m3", x: 0, y: 0.62, angle: Math.PI / 4, targetAngle: Math.PI / 4, halfLen: 0.085 },       // Aligned (45°)
-    { id: "m4", x: -0.62, y: 0, angle: Math.PI / 8, targetAngle: -Math.PI / 4, halfLen: 0.085 },     // Misaligned
-    { id: "m5", x: 0, y: 0, angle: Math.PI / 3, targetAngle: 0, halfLen: 0.08 },                     // Misaligned
+    { id: "m1", x: 0, y: 0, angle: Math.PI / 8, targetAngle: -Math.PI / 4, halfLen: 0.095 },
   ];
 
   function isMirrorAligned(mirror) {
@@ -343,11 +333,9 @@
   // Visual ripple bursts triggered on mirror interaction
   const ripples = [];
 
-  // Moving light collectors with predefined tracks and endpoint reversal
+  // Moving light collector for Chamber I (calm East gallery track)
   const DEFAULT_COLLECTORS = [
-    { id: "c1", label: "East",  x1: 0.62, y1: -0.15, x2: 0.62, y2: 0.15, t: 0.1, dir: 1,  speed: 0.45, detectR: 0.085, color: "#2ab38a" },
-    { id: "c2", label: "South", x1: -0.15, y1: 0.62, x2: 0.15, y2: 0.62, t: 0.8, dir: -1, speed: 0.38, detectR: 0.085, color: "#4d88e8" },
-    { id: "c3", label: "West",  x1: -0.62, y1: -0.15, x2: -0.62, y2: 0.15, t: 0.5, dir: 1,  speed: 0.42, detectR: 0.085, color: "#f0a93a" },
+    { id: "c1", label: "East", x1: 0.62, y1: -0.14, x2: 0.62, y2: 0.14, t: 0.5, dir: 1, speed: 0.3, detectR: 0.1, color: "#2ab38a" },
   ];
 
   let collectors = DEFAULT_COLLECTORS.map((c) => ({
@@ -1445,6 +1433,48 @@
     ctx.restore();
   }
 
+  function drawTutorialHint() {
+    if (!state.isPlaying) return;
+
+    const aligned = getAlignedCount() === mirrors.length;
+    const collector = collectors[0];
+    const complete = state.luminance >= 100;
+    const nearMirror = Boolean(getNearestMirror());
+
+    let message = "Move with WASD or Arrow Keys to the mirror";
+    if (complete) {
+      message = "Chamber I Complete! Sunbeam aligned";
+    } else if (collector && collector.lit) {
+      message = "Great! Hold the beam on the East collector";
+    } else if (aligned) {
+      message = "Mirror aligned! Watch the East collector";
+    } else if (nearMirror) {
+      message = "Press E (or Click) to rotate the mirror to the guide";
+    }
+
+    ctx.save();
+    ctx.translate(state.centerX, state.centerY - state.radius * 0.78);
+    ctx.font = "600 12px system-ui, -apple-system, sans-serif";
+    const textW = ctx.measureText(message).width;
+    const boxW = textW + 28;
+
+    ctx.fillStyle = "rgba(13, 10, 22, 0.82)";
+    ctx.strokeStyle = complete
+      ? "rgba(52, 211, 153, 0.9)"
+      : "rgba(244, 210, 139, 0.55)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(-boxW / 2, -14, boxW, 28, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = complete ? "#6ee7b7" : "#f7f1e3";
+    ctx.fillText(message, 0, 0.5);
+    ctx.restore();
+  }
+
   function render(timestamp) {
     if (!state.lastFrame) state.lastFrame = timestamp;
     const dt = Math.min((timestamp - state.lastFrame) * 0.001, 0.05);
@@ -1465,6 +1495,7 @@
     drawLightBeam(beamPoints);
     drawMirrors();
     drawPlayer();
+    drawTutorialHint();
     requestAnimationFrame(render);
   }
 

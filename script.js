@@ -136,13 +136,29 @@
   };
 
   // Interactive mirror shards positioned in normalized rose-window coordinates
+  // Mix of correctly aligned and misaligned starting angles relative to symmetry axes
   const DEFAULT_MIRRORS = [
-    { id: "m1", x: 0, y: -0.62, angle: Math.PI / 4, halfLen: 0.085 },
-    { id: "m2", x: 0.62, y: 0, angle: -Math.PI / 4, halfLen: 0.085 },
-    { id: "m3", x: 0, y: 0.62, angle: Math.PI / 4, halfLen: 0.085 },
-    { id: "m4", x: -0.62, y: 0, angle: Math.PI / 8, halfLen: 0.085 },
-    { id: "m5", x: 0, y: 0, angle: Math.PI / 3, halfLen: 0.08 },
+    { id: "m1", x: 0, y: -0.62, angle: Math.PI / 4, targetAngle: Math.PI / 4, halfLen: 0.085 },      // Aligned (45°)
+    { id: "m2", x: 0.62, y: 0, angle: 0, targetAngle: -Math.PI / 4, halfLen: 0.085 },                // Misaligned
+    { id: "m3", x: 0, y: 0.62, angle: Math.PI / 4, targetAngle: Math.PI / 4, halfLen: 0.085 },       // Aligned (45°)
+    { id: "m4", x: -0.62, y: 0, angle: Math.PI / 8, targetAngle: -Math.PI / 4, halfLen: 0.085 },     // Misaligned
+    { id: "m5", x: 0, y: 0, angle: Math.PI / 3, targetAngle: 0, halfLen: 0.08 },                     // Misaligned
   ];
+
+  function isMirrorAligned(mirror) {
+    // Flat mirrors are symmetric every 180 degrees (PI radians)
+    let diff = Math.abs(mirror.angle - mirror.targetAngle) % Math.PI;
+    if (diff > Math.PI / 2) diff = Math.PI - diff;
+    return diff < 0.08;
+  }
+
+  function getAlignedCount() {
+    let count = 0;
+    for (const m of mirrors) {
+      if (isMirrorAligned(m)) count += 1;
+    }
+    return count;
+  }
 
   let mirrors = DEFAULT_MIRRORS.map((m) => ({ ...m, flash: 0 }));
   const INTERACT_DISTANCE_RATIO = 0.22;
@@ -519,6 +535,35 @@
     ctx.strokeStyle = "rgba(244, 210, 139, 0.72)";
     ctx.lineWidth = Math.max(3, radius * 0.012);
     ctx.stroke();
+
+    // 5. Symmetry axes (vertical, horizontal, and 45-degree diagonals)
+    ctx.save();
+    ctx.setLineDash([7, 7]);
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 4;
+      const cos = Math.cos(a);
+      const sin = Math.sin(a);
+      ctx.strokeStyle = i % 2 === 0
+        ? "rgba(244, 210, 139, 0.34)"
+        : "rgba(125, 211, 252, 0.22)";
+      ctx.beginPath();
+      ctx.moveTo(-cos * radius * 0.94, -sin * radius * 0.94);
+      ctx.lineTo(cos * radius * 0.94, sin * radius * 0.94);
+      ctx.stroke();
+
+      // Axis rim diamond markers
+      for (const s of [-1, 1]) {
+        const mx = cos * s * radius * 0.94;
+        const my = sin * s * radius * 0.94;
+        ctx.beginPath();
+        ctx.arc(mx, my, 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = i % 2 === 0 ? "rgba(244, 210, 139, 0.75)" : "rgba(125, 211, 252, 0.55)";
+        ctx.fill();
+      }
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
 
     ctx.restore();
   }
@@ -1013,9 +1058,31 @@
       const my = m.y * r;
       const hl = m.halfLen * r;
       const isHighlighted = nearest === m;
+      const aligned = isMirrorAligned(m);
 
       ctx.save();
       ctx.translate(mx, my);
+
+      // Subtle dashed target guide when misaligned
+      if (!aligned) {
+        ctx.save();
+        ctx.rotate(m.targetAngle);
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(-hl * 0.95, 0);
+        ctx.lineTo(hl * 0.95, 0);
+        ctx.strokeStyle = "rgba(244, 114, 140, 0.5)";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      } else {
+        // Soft emerald-gold halo for aligned mirrors
+        ctx.beginPath();
+        ctx.arc(0, 0, hl * 0.95, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(42, 179, 138, 0.14)";
+        ctx.fill();
+      }
 
       // Highlight ring & [E] prompt when player is within rotation range
       if (isHighlighted) {
@@ -1055,12 +1122,16 @@
       ctx.lineCap = "round";
       ctx.stroke();
 
-      // Reflective silver-cyan shard blade (flashes gold on rotation)
+      // Reflective shard blade (emerald-gold when aligned, flashes gold on rotation)
       const bladeGrad = ctx.createLinearGradient(-hl, -3, hl, 3);
       if (m.flash > 0.1) {
         bladeGrad.addColorStop(0, "#fff8dc");
         bladeGrad.addColorStop(0.5, "#ffd666");
         bladeGrad.addColorStop(1, "#ffffff");
+      } else if (aligned) {
+        bladeGrad.addColorStop(0, "#34d399");
+        bladeGrad.addColorStop(0.5, "#f8fafc");
+        bladeGrad.addColorStop(1, "#fde68a");
       } else {
         bladeGrad.addColorStop(0, "#7dd3fc");
         bladeGrad.addColorStop(0.5, "#f8fafc");
@@ -1070,10 +1141,10 @@
       ctx.lineWidth = m.flash > 0.1 ? 5.5 : 4;
       ctx.stroke();
 
-      // Center brass pivot mount
+      // Center brass pivot mount (green tint if aligned, rose tint if misaligned)
       ctx.beginPath();
       ctx.arc(0, 0, m.flash > 0.1 ? 7.5 : 6, 0, Math.PI * 2);
-      ctx.fillStyle = isHighlighted || m.flash > 0.1 ? "#fff3c4" : PALETTE.goldLine;
+      ctx.fillStyle = m.flash > 0.1 ? "#fff3c4" : aligned ? "#34d399" : "#f4728c";
       ctx.fill();
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = "#1a132b";
@@ -1081,6 +1152,29 @@
 
       ctx.restore();
     }
+
+    // Compact symmetry alignment status pill inside the lower rim
+    const alignedCount = getAlignedCount();
+    const totalCount = mirrors.length;
+    const statusLabel = `${alignedCount}/${totalCount} Mirrors Aligned`;
+    ctx.save();
+    ctx.translate(0, r * 0.82);
+    ctx.fillStyle = "rgba(13, 10, 22, 0.78)";
+    ctx.strokeStyle = alignedCount === totalCount
+      ? "rgba(52, 211, 153, 0.85)"
+      : "rgba(244, 210, 139, 0.45)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(-72, -12, 144, 24, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = "600 11px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = alignedCount === totalCount ? "#6ee7b7" : "#f7f1e3";
+    ctx.fillText(statusLabel, 0, 0.5);
+    ctx.restore();
 
     // Expanding golden ripple rings for interaction feedback
     for (const rp of ripples) {

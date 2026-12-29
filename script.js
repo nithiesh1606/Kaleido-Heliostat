@@ -269,6 +269,39 @@
         pushCircleOutOfRect(getObstacleRect(tile));
       }
     }
+    // Prevent walking directly through mirror shard pivot pedestals
+    const minDist = player.radius + 7;
+    for (const m of mirrors) {
+      const mx = m.x * state.radius;
+      const my = m.y * state.radius;
+      const dx = player.x - mx;
+      const dy = player.y - my;
+      const dist = Math.hypot(dx, dy);
+      if (dist < minDist) {
+        if (dist > 0.0001) {
+          const push = minDist - dist;
+          player.x += (dx / dist) * push;
+          player.y += (dy / dist) * push;
+        } else {
+          player.x += minDist;
+        }
+      }
+    }
+  }
+
+  function getActivePlatform() {
+    for (const plat of CHAMBER.platforms) {
+      const rect = getObstacleRect(plat);
+      if (
+        player.x >= rect.left &&
+        player.x <= rect.right &&
+        player.y >= rect.top &&
+        player.y <= rect.bottom
+      ) {
+        return plat;
+      }
+    }
+    return null;
   }
 
   const keys = {

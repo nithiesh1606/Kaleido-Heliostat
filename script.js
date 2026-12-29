@@ -144,9 +144,12 @@
     { id: "m5", x: 0, y: 0, angle: Math.PI / 3, halfLen: 0.08 },
   ];
 
-  let mirrors = DEFAULT_MIRRORS.map((m) => ({ ...m }));
+  let mirrors = DEFAULT_MIRRORS.map((m) => ({ ...m, flash: 0 }));
   const INTERACT_DISTANCE_RATIO = 0.22;
   const ROTATE_STEP = Math.PI / 8; // 22.5 degrees per rotation
+
+  // Visual ripple bursts triggered on mirror interaction
+  const ripples = [];
 
   // Moving light collectors with patrol paths and detection areas
   const DEFAULT_COLLECTORS = [
@@ -308,7 +311,8 @@
   };
 
   function resetMirrors() {
-    mirrors = DEFAULT_MIRRORS.map((m) => ({ ...m }));
+    mirrors = DEFAULT_MIRRORS.map((m) => ({ ...m, flash: 0 }));
+    ripples.length = 0;
   }
 
   function getNearestMirror() {
@@ -331,6 +335,24 @@
   function rotateMirror(mirror, dir = 1) {
     if (!mirror) return;
     mirror.angle += ROTATE_STEP * dir;
+    mirror.flash = 1;
+    ripples.push({
+      x: mirror.x,
+      y: mirror.y,
+      progress: 0,
+    });
+  }
+
+  function updateEffects(dt) {
+    for (const m of mirrors) {
+      if (m.flash > 0) m.flash = Math.max(0, m.flash - dt * 3.5);
+    }
+    for (let i = ripples.length - 1; i >= 0; i--) {
+      ripples[i].progress += dt * 2.4;
+      if (ripples[i].progress >= 1) {
+        ripples.splice(i, 1);
+      }
+    }
   }
 
   function resetPlayer() {
@@ -995,15 +1017,31 @@
       ctx.save();
       ctx.translate(mx, my);
 
-      // Highlight ring when player is within rotation range
+      // Highlight ring & [E] prompt when player is within rotation range
       if (isHighlighted) {
         ctx.beginPath();
         ctx.arc(0, 0, hl * 1.15, 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(244, 210, 139, 0.65)";
-        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = "rgba(244, 210, 139, 0.72)";
+        ctx.lineWidth = 2;
         ctx.setLineDash([4, 4]);
         ctx.stroke();
         ctx.setLineDash([]);
+
+        // Floating [E] interaction badge
+        const badgeY = -hl * 1.35;
+        ctx.fillStyle = "rgba(13, 10, 22, 0.85)";
+        ctx.strokeStyle = "rgba(244, 210, 139, 0.85)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(-12, badgeY - 10, 24, 20, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#fff5cc";
+        ctx.fillText("E", 0, badgeY + 0.5);
       }
 
       ctx.rotate(m.angle);
@@ -1017,25 +1055,44 @@
       ctx.lineCap = "round";
       ctx.stroke();
 
-      // Reflective silver-cyan shard blade
+      // Reflective silver-cyan shard blade (flashes gold on rotation)
       const bladeGrad = ctx.createLinearGradient(-hl, -3, hl, 3);
-      bladeGrad.addColorStop(0, "#7dd3fc");
-      bladeGrad.addColorStop(0.5, "#f8fafc");
-      bladeGrad.addColorStop(1, "#f4d28b");
+      if (m.flash > 0.1) {
+        bladeGrad.addColorStop(0, "#fff8dc");
+        bladeGrad.addColorStop(0.5, "#ffd666");
+        bladeGrad.addColorStop(1, "#ffffff");
+      } else {
+        bladeGrad.addColorStop(0, "#7dd3fc");
+        bladeGrad.addColorStop(0.5, "#f8fafc");
+        bladeGrad.addColorStop(1, "#f4d28b");
+      }
       ctx.strokeStyle = bladeGrad;
-      ctx.lineWidth = 4;
+      ctx.lineWidth = m.flash > 0.1 ? 5.5 : 4;
       ctx.stroke();
 
       // Center brass pivot mount
       ctx.beginPath();
-      ctx.arc(0, 0, 6, 0, Math.PI * 2);
-      ctx.fillStyle = isHighlighted ? "#fff3c4" : PALETTE.goldLine;
+      ctx.arc(0, 0, m.flash > 0.1 ? 7.5 : 6, 0, Math.PI * 2);
+      ctx.fillStyle = isHighlighted || m.flash > 0.1 ? "#fff3c4" : PALETTE.goldLine;
       ctx.fill();
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = "#1a132b";
       ctx.stroke();
 
       ctx.restore();
+    }
+
+    // Expanding golden ripple rings for interaction feedback
+    for (const rp of ripples) {
+      const rx = rp.x * r;
+      const ry = rp.y * r;
+      const rr = r * (0.04 + rp.progress * 0.14);
+      const alpha = 1 - rp.progress;
+      ctx.beginPath();
+      ctx.arc(rx, ry, rr, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255, 232, 163, ${alpha * 0.85})`;
+      ctx.lineWidth = 3 * alpha + 0.5;
+      ctx.stroke();
     }
 
     ctx.restore();
@@ -1048,6 +1105,7 @@
     state.time = timestamp * 0.001;
 
     updatePlayer(dt);
+    updateEffects(dt);
     const beamPoints = traceLightBeam();
     updateCollectors(dt, beamPoints);
 

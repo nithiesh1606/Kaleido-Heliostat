@@ -60,14 +60,19 @@
     },
     2: {
       roman: "II",
+      emitters: [
+        { x: -0.62, y: -0.58, dirX: 0, dirY: 1 }, // West sunlit lane
+        { x: 0.62, y: -0.58, dirX: 0, dirY: 1 },  // East sunlit lane
+      ],
       mirrors: [
-        { id: "m1", x: 0, y: -0.62, angle: Math.PI / 4, targetAngle: Math.PI / 4, halfLen: 0.085 },
-        { id: "m2", x: 0.62, y: 0, angle: 0, targetAngle: -Math.PI / 4, halfLen: 0.085 },
-        { id: "m3", x: 0, y: 0, angle: Math.PI / 3, targetAngle: -Math.PI / 4, halfLen: 0.085 },
+        { id: "m1", x: -0.62, y: 0, angle: 0, targetAngle: -Math.PI / 4, halfLen: 0.085 },
+        { id: "m2", x: 0.62, y: 0, angle: 0, targetAngle: Math.PI / 4, halfLen: 0.085 },
+        { id: "m3", x: 0, y: -0.62, angle: Math.PI / 8, targetAngle: 0, halfLen: 0.085 },
+        { id: "m4", x: 0, y: 0.62, angle: Math.PI / 3, targetAngle: 0, halfLen: 0.085 },
       ],
       collectors: [
-        { id: "c1", label: "East", x1: 0.62, y1: -0.15, x2: 0.62, y2: 0.15, t: 0.2, dir: 1, speed: 0.42, detectR: 0.09, color: "#2ab38a" },
-        { id: "c2", label: "South", x1: -0.15, y1: 0.62, x2: 0.15, y2: 0.62, t: 0.8, dir: -1, speed: 0.36, detectR: 0.09, color: "#4d88e8" },
+        { id: "c1", label: "West", x1: -0.36, y1: -0.1, x2: -0.16, y2: -0.1, t: 0.2, dir: 1, speed: 0.42, detectR: 0.088, color: "#f0a93a" },
+        { id: "c2", label: "East", x1: 0.16, y1: 0.1, x2: 0.36, y2: 0.1, t: 0.8, dir: -1, speed: 0.42, detectR: 0.088, color: "#2ab38a" },
       ],
       unstableTiles: [
         { id: "u1", x: 0, y: -0.34, w: 0.11, h: 0.11 },
@@ -465,7 +470,7 @@
 
       // Check if any light beam segment enters the detection area
       let isLit = false;
-      for (let i = 0; i < beamPoints.length - 1; i++) {
+      for (let i = 0; i < beamPoints.length - 1; i += 2) {
         const a = beamPoints[i];
         const b = beamPoints[i + 1];
         if (pointToSegmentDistSq(cx, cy, a.x, a.y, b.x, b.y) <= detectRadiusSq) {
@@ -644,6 +649,11 @@
     dirX: 0,
     dirY: 1,
   };
+
+  function getActiveEmitters() {
+    const cfg = LEVELS[state.level];
+    return (cfg && cfg.emitters) ? cfg.emitters : [EMITTER];
+  }
 
   function resetMirrors() {
     mirrors = DEFAULT_MIRRORS.map((m) => ({ ...m, flash: 0 }));
@@ -1166,13 +1176,13 @@
     return null;
   }
 
-  function traceLightBeam() {
+  function traceSingleBeam(emitter) {
     const r = state.radius;
     const maxBounces = 10;
-    let ox = EMITTER.x * r;
-    let oy = EMITTER.y * r;
-    let dx = EMITTER.dirX;
-    let dy = EMITTER.dirY;
+    let ox = emitter.x * r;
+    let oy = emitter.y * r;
+    let dx = emitter.dirX;
+    let dy = emitter.dirY;
     const points = [{ x: ox, y: oy }];
 
     for (let bounce = 0; bounce < maxBounces; bounce++) {
@@ -1251,7 +1261,11 @@
     return points;
   }
 
-  function drawLightBeam(points) {
+  function traceAllBeams() {
+    return getActiveEmitters().map((em) => traceSingleBeam(em));
+  }
+
+  function drawLightBeam(points, emitter) {
     if (points.length < 2) return;
 
     ctx.save();
@@ -1324,9 +1338,9 @@
       ctx.fill();
     }
 
-    // Radiant sunlight source crystal at top edge
-    const ex = EMITTER.x * state.radius;
-    const ey = EMITTER.y * state.radius;
+    // Radiant sunlight source crystal
+    const ex = emitter.x * state.radius;
+    const ey = emitter.y * state.radius;
     const sunPulse = 1 + Math.sin(state.time * 3.5) * 0.1;
 
     ctx.save();
@@ -1562,15 +1576,22 @@
     updatePlayer(dt);
     updateUnstableTiles(dt);
     updateEffects(dt);
-    const beamPoints = traceLightBeam();
-    updateCollectors(dt, beamPoints);
+    const beams = traceAllBeams();
+    const allSegments = [];
+    for (const b of beams) {
+      for (let i = 0; i < b.length - 1; i++) {
+        allSegments.push(b[i], b[i + 1]);
+      }
+    }
+    updateCollectors(dt, allSegments);
 
     drawBackdrop();
     drawRoseWindow();
     drawChamber();
     drawUnstableTiles();
     drawCollectors();
-    drawLightBeam(beamPoints);
+    const emitters = getActiveEmitters();
+    beams.forEach((b, idx) => drawLightBeam(b, emitters[idx]));
     drawMirrors();
     drawPlayer();
     drawTutorialHint();

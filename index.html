@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kaleido Heliostat</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="game-shell">
+    <!-- Full-viewport 2D HTML5 Canvas -->
+    <canvas id="gameCanvas" aria-label="Kaleido Heliostat stained glass rose window canvas"></canvas>
+
+    <!-- Basic Game Layout Overlay -->
+    <header class="hud-header">
+      <div class="hud-stat">
+        <span class="hud-label">Chamber</span>
+        <span class="hud-value" id="levelDisplay">I</span>
+      </div>
+
+      <div class="title-block">
+        <h1 class="game-title">Kaleido Heliostat</h1>
+        <p class="game-subtitle">Align the Sunbeams Through the Rose Window</p>
+      </div>
+
+      <div class="hud-stat hud-stat--right">
+        <span class="hud-label">Luminance</span>
+        <span class="hud-value" id="scoreDisplay">0%</span>
+      </div>
+    </header>
+
+    <!-- Start / Basic Layout Center Controls -->
+    <main class="hud-center" id="startOverlay">
+      <button type="button" class="play-button" id="startButton">
+        Enter the Rose
+      </button>
+    </main>
+
+    <!-- Bottom Status & Controls Bar -->
+    <footer class="hud-footer">
+      <div class="control-pill">Click or Drag Mirrors</div>
+      <div class="control-pill">Rotate to Match Prisms</div>
+      <div class="hud-actions">
+        <button type="button" class="icon-button" id="resetButton" title="Reset Chamber">Reset</button>
+      </div>
+    </footer>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>

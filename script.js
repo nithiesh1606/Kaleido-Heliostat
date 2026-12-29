@@ -60,19 +60,21 @@
     },
     2: {
       roman: "II",
+      axisOffset: Math.PI / 12, // 15° skewed symmetry axes for increased difficulty
       emitters: [
         { x: -0.62, y: -0.58, dirX: 0, dirY: 1 }, // West sunlit lane
         { x: 0.62, y: -0.58, dirX: 0, dirY: 1 },  // East sunlit lane
       ],
       mirrors: [
-        { id: "m1", x: -0.62, y: 0, angle: 0, targetAngle: -Math.PI / 4, halfLen: 0.085 },
-        { id: "m2", x: 0.62, y: 0, angle: 0, targetAngle: Math.PI / 4, halfLen: 0.085 },
-        { id: "m3", x: 0, y: -0.62, angle: Math.PI / 8, targetAngle: 0, halfLen: 0.085 },
-        { id: "m4", x: 0, y: 0.62, angle: Math.PI / 3, targetAngle: 0, halfLen: 0.085 },
+        { id: "m1", x: -0.62, y: 0, angle: Math.PI / 8, targetAngle: -Math.PI / 4, halfLen: 0.08 },
+        { id: "m2", x: 0.62, y: 0, angle: -Math.PI / 8, targetAngle: Math.PI / 4, halfLen: 0.08 },
+        { id: "m3", x: 0, y: -0.62, angle: Math.PI / 3, targetAngle: 0, halfLen: 0.08 },
+        { id: "m4", x: 0, y: 0, angle: Math.PI / 2, targetAngle: Math.PI / 4, halfLen: 0.075 },
+        { id: "m5", x: 0, y: 0.62, angle: -Math.PI / 3, targetAngle: 0, halfLen: 0.08 },
       ],
       collectors: [
-        { id: "c1", label: "West", x1: -0.36, y1: -0.1, x2: -0.16, y2: -0.1, t: 0.2, dir: 1, speed: 0.42, detectR: 0.088, color: "#f0a93a" },
-        { id: "c2", label: "East", x1: 0.16, y1: 0.1, x2: 0.36, y2: 0.1, t: 0.8, dir: -1, speed: 0.42, detectR: 0.088, color: "#2ab38a" },
+        { id: "c1", label: "West", x1: -0.36, y1: -0.1, x2: -0.16, y2: -0.1, t: 0.2, dir: 1, speed: 0.46, detectR: 0.082, color: "#f0a93a" },
+        { id: "c2", label: "East", x1: 0.16, y1: 0.1, x2: 0.36, y2: 0.1, t: 0.8, dir: -1, speed: 0.46, detectR: 0.082, color: "#2ab38a" },
       ],
       unstableTiles: [
         { id: "u1", x: 0, y: -0.34, w: 0.11, h: 0.11 },
@@ -865,17 +867,22 @@
     ctx.lineWidth = Math.max(3, radius * 0.012);
     ctx.stroke();
 
-    // 5. Symmetry axes (vertical, horizontal, and 45-degree diagonals)
+    // 5. Symmetry axes (vertical, horizontal, and 45-degree diagonals; skewed in harder levels)
+    const axisOffset = (LEVELS[state.level] && LEVELS[state.level].axisOffset) || 0;
     ctx.save();
     ctx.setLineDash([7, 7]);
     ctx.lineWidth = 1.2;
     for (let i = 0; i < 4; i++) {
-      const a = (i * Math.PI) / 4;
+      const a = (i * Math.PI) / 4 + axisOffset;
       const cos = Math.cos(a);
       const sin = Math.sin(a);
-      ctx.strokeStyle = i % 2 === 0
-        ? "rgba(244, 210, 139, 0.34)"
-        : "rgba(125, 211, 252, 0.22)";
+      ctx.strokeStyle = axisOffset
+        ? i % 2 === 0
+          ? "rgba(244, 114, 140, 0.38)"
+          : "rgba(244, 210, 139, 0.28)"
+        : i % 2 === 0
+          ? "rgba(244, 210, 139, 0.34)"
+          : "rgba(125, 211, 252, 0.22)";
       ctx.beginPath();
       ctx.moveTo(-cos * radius * 0.94, -sin * radius * 0.94);
       ctx.lineTo(cos * radius * 0.94, sin * radius * 0.94);
@@ -887,7 +894,11 @@
         const my = sin * s * radius * 0.94;
         ctx.beginPath();
         ctx.arc(mx, my, 3.5, 0, Math.PI * 2);
-        ctx.fillStyle = i % 2 === 0 ? "rgba(244, 210, 139, 0.75)" : "rgba(125, 211, 252, 0.55)";
+        ctx.fillStyle = axisOffset
+          ? "rgba(244, 114, 140, 0.72)"
+          : i % 2 === 0
+            ? "rgba(244, 210, 139, 0.75)"
+            : "rgba(125, 211, 252, 0.55)";
         ctx.fill();
       }
     }
